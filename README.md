@@ -18,6 +18,15 @@ A Windows C# launcher for Groundwork Simulator mods. It manages map sessions, sh
 
 The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle node names and order, and supported asset IDs for every category.
 
+## Download mods
+
+- [Blackridge Quarry](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/Blackridge_Quarry.groundwork-simulator-map). Map for Groundwork 0.1.4.7.
+- [High Fell Quarries v7](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/High_Fell_Quarries_v7.groundwork-simulator-map). Map for Groundwork 0.1.4.7.
+- [Volvo L120H](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/Volvo-L120H.gwsvehicle). Vehicle package for the 0.1.4.8 shared runtime.
+- [UK Aggregate Tipper](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/UK-Aggregate-Tipper.zip). Standalone installer for the supported 0.1.4.8 Steam build. See the README inside the ZIP.
+
+For installation notes and compatibility, see [Groundwork Mods Preview 1](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/tag/mods-preview-1).
+
 ## Download starter packages
 
 | Category | Download | What to try |
