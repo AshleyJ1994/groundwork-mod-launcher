@@ -55,7 +55,7 @@ namespace GroundworkLauncher {
 
         public Settings Load() {
             if (File.Exists(Config)) return Json.Deserialize<Settings>(File.ReadAllText(Config));
-            var settings = new Settings { MapRuntime = Path.Combine(Project, "Groundwork-test") };
+            var settings = new Settings();
             string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "GroundworkVehicleModLoader", "settings.json");
             if (File.Exists(old)) {
@@ -316,7 +316,7 @@ namespace GroundworkLauncher {
         public string PrepareMaps(Settings settings, List<Mod> maps, List<Mod> placements = null) {
             placements = placements ?? new List<Mod>();
             if (String.IsNullOrWhiteSpace(settings.MapRuntime))
-                throw new InvalidOperationException("Choose a compatible Menu Map Selector game folder in Settings.");
+                throw new InvalidOperationException("In Settings, select your separate Groundwork 0.1.4.7 folder under Map game folder. Use Map setup for instructions.");
             string source = Path.GetFullPath(settings.MapRuntime);
             if (String.Equals(source.TrimEnd('\\'), Path.GetFullPath(settings.Game).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Choose your separate map-enabled game copy.");
@@ -856,18 +856,19 @@ namespace GroundworkLauncher {
         void OpenSettings() {
             if (busy) return;
             using (var dialog = new Form { Text = "Launcher settings", StartPosition = FormStartPosition.CenterParent,
-                BackColor = Sidebar, ForeColor = Ink, Size = new Size(735, 365), Padding = new Padding(20),
+                BackColor = Sidebar, ForeColor = Ink, Size = new Size(735, 400), Padding = new Padding(20),
                 FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false }) {
-                var table = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 7, ColumnCount = 3 };
+                var table = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 8, ColumnCount = 3 };
                 table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
                 table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
                 table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
                 for (int i = 0; i < 5; i++) table.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
+                table.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
                 table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
                 table.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
                 dialog.Controls.Add(table);
                 var game = FolderField(table, 0, "Steam game folder", settings.Game, dialog);
-                var map = FolderField(table, 1, "Map game copy (0.1.4.7)", settings.MapRuntime, dialog);
+                var map = FolderField(table, 1, "Map game folder (0.1.4.7)", settings.MapRuntime, dialog);
                 var slot = new NumericUpDown { Minimum = 1, Maximum = 10, Value = Math.Min(10, Math.Max(1, settings.Slot)), Width = 70 };
                 var size = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
                 size.Items.AddRange(Store.Sizes); size.SelectedItem = Store.Sizes.Contains(settings.Window) ? settings.Window : Store.Sizes[1];
@@ -875,15 +876,35 @@ namespace GroundworkLauncher {
                 table.Controls.Add(TextLabel("Vehicle save slot", 10, Ink), 0, 2); table.Controls.Add(slot, 1, 2);
                 table.Controls.Add(TextLabel("Vehicle window size", 10, Ink), 0, 3); table.Controls.Add(size, 1, 3);
                 table.Controls.Add(safe, 1, 4);
+                var guide = TextLabel("Maps and map placements use a separate 0.1.4.7 folder. Leave it blank for vehicles and tools.", 9, Ink);
+                guide.MaximumSize = new Size(560, 0);
+                table.Controls.Add(guide, 0, 5); table.SetColumnSpan(guide, 2);
+                var setup = Action("Map setup"); table.Controls.Add(setup, 2, 5);
                 var message = TextLabel("", 9, Gold); message.MaximumSize = new Size(600, 0);
-                table.Controls.Add(message, 0, 5); table.SetColumnSpan(message, 3);
-                var apply = Action("Save settings", true); table.Controls.Add(apply, 1, 6);
+                table.Controls.Add(message, 0, 6); table.SetColumnSpan(message, 3);
+                setup.Click += delegate {
+                    try {
+                        Process.Start(new ProcessStartInfo(
+                            "https://github.com/AshleyJ1994/groundwork-mod-launcher/blob/main/docs/INSTALLING-MODS.md#map-game-folder-0147") {
+                            UseShellExecute = true
+                        });
+                    } catch (Exception error) { message.Text = error.Message; }
+                };
+                var apply = Action("Save settings", true); table.Controls.Add(apply, 1, 7);
                 apply.Click += async delegate {
                     try {
                         if (!File.Exists(Path.Combine(game.Text, "game.exe"))) throw new IOException("Select the Steam folder containing game.exe.");
-                        if (map.Text.Length > 0 && !File.Exists(Path.Combine(map.Text, "game.exe")))
-                            throw new IOException("Select the compatible map game folder containing game.exe.");
-                        var next = new Settings { Game = Path.GetFullPath(game.Text), MapRuntime = map.Text.Trim(),
+                        string steamFolder = Path.GetFullPath(game.Text);
+                        string mapFolder = map.Text.Trim();
+                        if (mapFolder.Length > 0) {
+                            mapFolder = Path.GetFullPath(mapFolder);
+                            if (String.Equals(steamFolder.TrimEnd('\\'), mapFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                                throw new IOException("Choose a separate 0.1.4.7 folder for maps, outside your usual Steam game folder.");
+                            if (!File.Exists(Path.Combine(mapFolder, "game.exe")) ||
+                                !File.Exists(Path.Combine(mapFolder, "assets", "assets.pak")))
+                                throw new IOException("Select the separate 0.1.4.7 folder containing game.exe and assets\\assets.pak.");
+                        }
+                        var next = new Settings { Game = steamFolder, MapRuntime = mapFolder,
                             Slot = (int)slot.Value, Window = (string)size.SelectedItem, Safe = safe.Checked,
                             Mods = settings.Mods, PendingImports = settings.PendingImports };
                         store.EnsureModsFolder(next);

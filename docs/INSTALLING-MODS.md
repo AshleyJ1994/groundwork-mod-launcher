@@ -4,7 +4,7 @@
 
 1. Build the launcher with [build.ps1](../build.ps1), or use the Windows launcher build. Keep the `NativeLauncher` folder beside the launcher executable so it can find the bundled vehicle builder and map selector data.
 2. In **Settings**, select the Steam game folder that directly contains `game.exe`. Use the game's **Browse local files** action in Steam if you need the path. The launcher creates `Mods` inside that directory.
-3. For maps and world placements, configure the supported 0.1.4.7 map game copy as well. Vehicle sessions use the checked 0.1.4.8 Steam build and the local shared runtime template listed in [the README](../README.md#runtime-support).
+3. For maps and world placements, follow [Map game folder (0.1.4.7)](#map-game-folder-0147). Leave this field blank if you only use vehicles or tools. Vehicle sessions use the checked 0.1.4.8 Steam build and the local shared runtime template listed in [the README](../README.md#runtime-support).
 4. Download a starter from the [package list](../README.md#download-starter-packages) and keep its extension. Choose **Import mods**. For a standalone script or tool, open **Scripts / Tools** before importing.
 
 Example layout on Windows:
@@ -23,6 +23,14 @@ Groundwork Simulator/
 ```
 
 Keep packages as files at the top level of `Mods`. The launcher scans that directory. Put source projects, unpacked archives and work in progress in your authoring folder.
+
+## Map game folder (0.1.4.7)
+
+1. Locate your own Windows Groundwork Simulator 0.1.4.7 backup. Keep it in a separate folder outside your regular Steam game directory. You can name it anything. For example, `C:\Games\Groundwork 0.1.4.7` should directly contain `game.exe` and `assets\assets.pak`.
+2. Download and extract [Menu Map Selector v0.3.2](https://github.com/Set5dot0/groundwork-simulator-mods/releases/tag/menu-map-selector-v0.3.2) by SetAName. Copy `menu-patch-data.json` and `menu-payload.bin` from its `builds/0.1.4.7` folder into `NativeLauncher/MapPatch` beside the launcher. The launcher applies these files to a private game session.
+3. Open launcher **Settings**, select **Browse** beside **Map game folder (0.1.4.7)**, pick the folder from step 1, and save. Import a map, then choose **Launch map game** and select it in **New Game**.
+
+If you only have Steam 0.1.4.8, you need a separate compatible 0.1.4.7 copy for this map setup. The launcher does not download earlier game builds.
 
 ## Install, update and disable
 
@@ -51,7 +59,8 @@ Map sessions and shared vehicle sessions use distinct save profiles. To resume a
 | The package imports but starts disabled | Files picked up by Refresh require **Enable**. Imported updates keep the previous state. |
 | A file appears in Folder issues | Open the issue details. A duplicate can be resolved by keeping one copy with the declared ID. Correct a malformed archive with the authoring guide. |
 | There is no dealer entry | Confirm that the package is enabled in **Vehicles**, then use **Launch game** on the matching Steam build. The mod appears under its manifest name. |
-| The game rejects a selected map | Use the supported map copy and selector. Check the map export's terrain entries, byte counts and checksum. Test the export by creating a world in an empty slot. |
+| The launcher asks for a map game folder | Follow [Map game folder (0.1.4.7)](#map-game-folder-0147). Select the folder that directly contains the 0.1.4.7 game executable and assets. |
+| The game rejects a selected map | Check the map export's terrain entries, byte counts and checksum. Test the export by creating a world in an empty slot. |
 | A placement variant fails to build | Check `target_map`, enable the target if it is custom, and confirm that every asset ID and X/Z position is valid for that map. |
 | Windows cannot create or write Mods | Check that the configured game directory is writable by your Windows account. The game can also be installed through Steam in a writable library. |
 | Launch says the shared template is missing | Follow the exact compatibility paths in the README. A matching game build and the verified local runtime template are separate prerequisites. |

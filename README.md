@@ -21,7 +21,7 @@ The library shows installed, enabled, disabled and on-demand or stored counts. *
 ## Runtime support
 
 - Vehicles use the tested 0.1.4.8 Steam build and the matching local Volvo Additive Live Displays.exe template. The helper expects this template in rea-backends/Per-machine-playtest. The expected hash lives in build_shared_vehicle_dealer.py. The template and its artwork are external inputs.
-- Maps and world placements use the tested 0.1.4.7 copy. Put the original Menu Map Selector 0.3.2 build data for 0.1.4.7 in Vehicle Mod Loader/NativeLauncher/MapPatch. The expected filenames are menu-patch-data.json and menu-payload.bin. The launcher stages and verifies a separate executable, then configures an isolated map save profile.
+- Maps and world placements use a separate Windows Groundwork 0.1.4.7 folder. Follow the [map setup guide](docs/INSTALLING-MODS.md#map-game-folder-0147) to select your own copy and add the matching Menu Map Selector data. The launcher stages the map session with an isolated save profile.
 - Select a Worksite Mods map variant in New Game to apply enabled placements. Place stock props and gameplay prototypes using the package examples. Maps and vehicles target different game builds.
 
 ## Author a mod
