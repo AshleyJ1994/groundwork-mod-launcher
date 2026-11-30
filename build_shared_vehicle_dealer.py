@@ -550,6 +550,144 @@ def build(source, target, enabled, *, tipper=False, profile_name=None):
     functions.append((origin + stack - base, unwind - base, unwind - base))
     replace_call(decoder, begin)
 
+    volvo_offer = next((kind for kind, mod in entries if mod.mod_id == "volvo-l120h"), None)
+    if volvo_offer is not None:
+        # Both machines use native kind 15 in the simulation. Select the
+        # larger bucket by the saved Volvo ID at each capacity consumer.
+        capacity = 9.0
+        full_bucket = append(pack("<f", capacity), 4)
+        prefix = b"runtime-spawn-"
+        suffix = b"-volvo-l120h"
+
+        def volvo_identity(record, scratch, stock):
+            return f"""
+                cmp byte ptr [{record} + 0x616], {STOCK_KIND}
+                jne {stock}
+                mov {scratch}, qword ptr [{record} + 8]
+                test {scratch}, {scratch}
+                jz {stock}
+                cmp qword ptr [{record} + 0x10], {len(prefix) + len(suffix) + 1}
+                jb {stock}
+                cmp qword ptr [{record} + 0x10], {len(prefix) + len(suffix) + 20}
+                ja {stock}
+                {compare(scratch, prefix, stock)}
+                add {scratch}, qword ptr [{record} + 0x10]
+                sub {scratch}, {len(suffix)}
+                {compare(scratch, suffix, stock)}
+            capacity_digit:
+                dec {scratch}
+                cmp byte ptr [{scratch}], 45
+                je capacity_digits_done
+                cmp byte ptr [{scratch}], 48
+                jb {stock}
+                cmp byte ptr [{scratch}], 57
+                ja {stock}
+                jmp capacity_digit
+            capacity_digits_done:
+                sub {scratch}, {len(prefix) - 1}
+                cmp {scratch}, qword ptr [{record} + 8]
+                jne {stock}
+            """
+
+        capacity_tables = {}
+
+        def larger_table(stock_table):
+            if stock_table not in capacity_tables:
+                table = bytearray(read(stock_table, 31 * 4))
+                if unpack_from("<f", table, STOCK_KIND * 4)[0] != unpack_from("<f", pack("<f", 2.7))[0]:
+                    raise ValueError(f"Unexpected WL-19 bucket capacity table at {stock_table:#x}")
+                pack_into("<f", table, STOCK_KIND * 4, capacity)
+                capacity_tables[stock_table] = append(table, 4)
+            return capacity_tables[stock_table]
+
+        def capacity_table(site, original_hex, destination, record, setup="", tail_code=""):
+            original = bytes.fromhex(original_hex)
+            stock_table = site + len(original) + unpack_from("<i", original, len(original) - 4)[0]
+            code = stub_with_refs(f"""
+                {setup}
+                {volvo_identity(record, destination, "stock")}
+                lea {destination}, [rip + volvo_table]
+                jmp done
+            stock:
+                lea {destination}, [rip + stock_table]
+            done:
+                {tail_code}
+                jmp {site + len(original)}
+            """, {"volvo_table": larger_table(stock_table), "stock_table": stock_table}, site)
+            jump(site, original, code)
+
+        for site, original, destination, record in (
+            (0x14484E006, "488d0df34d9605", "rcx", "rdx"),  # visible material level
+            (0x1447B11FF, "488d0df618a005", "rcx", "rax"),  # bucket payload shading
+            (0x144B7433B, "488d0d1e166405", "rcx", "r12"),  # HUD fill ratio
+            (0x14741CE5D, "488d0dbc54f303", "rcx", "rsi"),  # material transfer allocation
+            (0x14741F5D4, "488d0dfdfdf203", "rcx", "rsi"),  # limit incoming material
+            (0x1474822A8, "488d0d31d8ec03", "rcx", "rdi"),  # full-bucket behaviour
+            (0x1473305C8, "488d0d81330204", "rcx", "r14"),  # payload transfer
+            (0x147330CE9, "488d05602c0204", "rax", "r15"),  # clamp collected volume
+        ):
+            capacity_table(site, original, destination, record)
+        capacity_table(0x143DA1F3D, "488d0584f24006", "rax", "rdx",
+                       "mov rdx, qword ptr [rsp + 0xb0]")
+        capacity_table(0x1474E6992, "488d054791e603", "rax", "r11",
+                       "mov r11, qword ptr [rbp + 0x2b8]")
+        capacity_table(0x147C595B0, "0fb68016060000488d1592a36f03", "rdx", "rax",
+                       tail_code="movzx eax, byte ptr [rax + 0x616]")
+
+        def redirect_capacity_call(site, original_target, destination):
+            need(site, b"\xe8" + pack("<i", original_target - site - 5))
+            write(site, b"\xe8" + pack("<i", destination - site - 5))
+
+        # Display the current machine's capacity and feed the same value to
+        # the existing cab telemetry. The dealer has the offer ID directly.
+        hud_getter = stub_with_refs(f"""
+            mov rax, qword ptr [rbp + 0x1e60]
+            {volvo_identity("rax", "rcx", "stock")}
+            lea rcx, [rip + cap]
+            movss xmm0, dword ptr [rcx]
+            mov eax, {STOCK_KIND}
+            ret
+        stock:
+            movzx ecx, byte ptr [rax + 0x616]
+            jmp 0x147874f60
+        """, {"cap": full_bucket})
+        for site in (0x144B76D1D, 0x144B79A4D, 0x144B7C15F):
+            redirect_capacity_call(site, 0x147874F60, hud_getter)
+        for site, getter in ((0x144C445B8, 0x147874F50), (0x144C4469C, 0x147874F60)):
+            dealer_getter = stub_with_refs(f"""
+                cmp cl, {volvo_offer}
+                jne stock
+                movzx eax, cl
+                lea rcx, [rip + cap]
+                movss xmm0, dword ptr [rcx]
+                ret
+            stock:
+                jmp {getter}
+            """, {"cap": full_bucket})
+            redirect_capacity_call(site, getter, dealer_getter)
+
+        # The soil sampler's single native caller has the machine record.
+        # Pass the override through the existing outbound stack area so it
+        # is local to the call, including when separate machines scoop.
+        sampler_entry = stub(f"""
+            mov dword ptr [rsp + 0x48], 0
+            lea r10, [rbp + 0xe88]
+            {volvo_identity("r10", "r11", "stock")}
+            mov dword ptr [rsp + 0x48], {unpack_from("<I", pack("<f", capacity))[0]}
+        stock:
+            jmp 0x1474bed70
+        """)
+        redirect_capacity_call(0x14759064D, 0x1474BED70, sampler_entry)
+        sampler_capacity = 0x1474BF9A8
+        jump(sampler_capacity, bytes.fromhex("f3440f103488"), stub(f"""
+            movss xmm14, dword ptr [rax + rcx*4]
+            cmp dword ptr [rbp + 0x380], 0
+            je done
+            movss xmm14, dword ptr [rbp + 0x380]
+        done:
+            jmp {sampler_capacity + 6}
+        """, sampler_capacity))
+
     for address, length, parent in aliases:
         unwind = append(b"\x21\0\0\0" + pack("<III", *parent), 4)
         functions.append((address - base, address + length - base, unwind - base))

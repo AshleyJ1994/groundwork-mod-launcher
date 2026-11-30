@@ -38,7 +38,7 @@ The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle
 
   <img src="docs/mod-screenshots/high-fell-quarries-v7.webp" alt="High Fell Quarries v7 map overview showing the reservoir and quarry roads" width="680">
 
-- [Volvo L120H](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/Volvo-L120H.gwsvehicle). Vehicle package for the 0.1.4.8 shared runtime.
+- [Volvo L120H](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/Volvo-L120H.gwsvehicle). Vehicle package for the 0.1.4.8 shared runtime. The current launcher builds a 9 m³ Volvo bucket. The stock WL-19 retains its 2.70 m³ capacity.
 
   <img src="docs/mod-screenshots/volvo-l120h.jpg" alt="Volvo L120H with its bucket raised beside the haul road in Groundwork Simulator" width="680">
 
