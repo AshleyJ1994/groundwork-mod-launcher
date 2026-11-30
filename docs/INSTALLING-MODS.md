@@ -55,7 +55,7 @@ Map sessions and shared vehicle sessions use distinct save profiles. Choose **Op
 
 Install the two packages from the [downloads](../README.md#download-mods). The **UK Aggregate Tipper** appears under **Vehicles**. **Groundwork PTO** appears under **Scripts / Tools** as a runtime dependency. Enable the trailer. The launcher enables its installed PTO and prevents disabling it while the trailer is enabled.
 
-You can enable the Volvo and the tipper together. The stock WL-19 and Platform Trailer remain available. The tipper's stock towing physics drive an animated tipping body and tailgate. The shared tipper runtime uses the stock WL-19 instrumentation for loader mods. Use the regular Volvo-only runtime for the Volvo's separate live-display integration.
+You can enable the Volvo and the tipper together. The stock WL-19 and Platform Trailer remain available. The tipper uses stock platform towing physics and animates the body and tailgate. Its dealer payload rating is catalogue information. This build has no loose-material fill, live payload weight or physics-based discharge. The shared tipper runtime uses the stock WL-19 instrumentation for loader mods. Use the regular Volvo-only runtime for the Volvo's separate live-display integration.
 
 For the tipper, hitch a compatible tractor and park. **Numpad 0** engages PTO, **8** raises, **5** holds, **2** lowers and **9** toggles the PTO panel. In a custom map, tick **Include enabled vehicle mods** when launching. The map, placement packages and vehicle selection form its own local save profile.
 
