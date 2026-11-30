@@ -72,6 +72,10 @@ Use the `wl19` runtime profile for a new loader. The schema also recognises `vol
 
 Import the archive, enable it and choose **Launch game**. The shared builder accepts up to ten distinct mod IDs in one session and gives them separate dealer offers. Keep the same enabled set when reopening a shared save. If you change the set, test in a separate save first.
 
+### Native package dependency example
+
+The published UK Aggregate Tipper is a specialised `.gwsmod` vehicle backed by the platform trailer physics in Steam 0.1.4.8. Its root manifest declares `runtime_role: "aggregate-tipper"` and `requires: ["groundwork-pto"]`. The separately installed PTO archive declares `runtime_role: "aggregate-tipper-pto"` and supplies the verified PTO module. The [tipper package reader](Vehicle%20Mod%20Loader/vehicle_tipper.py) defines the exact files and their hashes. Native runtime roles are currently limited to these two package types.
+
 ## Maps
 
 ### Archive layout
@@ -91,7 +95,7 @@ my-map.groundwork-simulator-map
 
 This is an export layout from `main-map-v2`. Terrain layers use binary `.f32` or `.u8` entries. The exporter defines the full entry list and writes the root `manifest.json`, including `entries`, `counts` and `contentHash`. The placement adapter reads `entities` and `spawns` from `project.json` and `originX`, `originZ`, `widthM` and `lengthM` from manifest `dimensions`.
 
-Import an exported `.groundwork-simulator-map` archive. Its root `manifest.json` must have `format` set to `groundwork-simulator-map`, numeric `formatVersion` set to `1`, a display `name` and a unique `slug`. Keep the export's project data, terrain entries and content hash intact. To target the map with a placement package, the map also needs its normal `project.json` entity lists and manifest dimensions. Enable it and choose **Launch map game**, then select it in **New Game**.
+Import an exported `.groundwork-simulator-map` archive. Its root `manifest.json` must have `format` set to `groundwork-simulator-map`, numeric `formatVersion` set to `1`, a display `name` and a unique `slug`. Keep the export's project data, terrain entries and content hash intact. To target the map with a placement package, the map also needs its normal `project.json` entity lists and manifest dimensions. Enable it and choose **Launch map game**, then select it in the launcher. The optional legacy map menu uses **New Game**.
 
 ## Items, Production Facilities and Prefabs
 
@@ -146,7 +150,7 @@ Include 1–512 placements. Each needs a stock `asset_id` and a numeric `positio
 - **Production Facilities** accepts `mobile-trommel` and `small-conveyor` for stock working equipment. [Starter Trommel example](examples/Starter%20Trommel.manifest.json)
 - **Prefabs** accepts stock prop `assetId` values present in the target map, such as `village-house` on `main-map-v2`. One package can place several props. Each can optionally specify a positive `scale` up to 8. [Starter Site Cabin example](examples/Starter%20Site%20Cabin.manifest.json)
 
-Enable the packages, choose **Launch map game**, then select the **Worksite Mods** variant under **New Game**. The adapter creates a new variant using stock meshes and behaviour. Custom models and production logic need a separate game runtime integration.
+Enable the packages, choose **Launch map game**, then select their target map in the launcher. The adapter creates a new variant using stock meshes and behaviour. Custom models and production logic need a separate game runtime integration.
 
 ## Scripts / Tools
 
@@ -188,7 +192,7 @@ The WL-19 profile provides the physical rig, control limits and mount points. Th
 
 - Check that the manifest and project agree on the map name, slug, point grid and origin. The normal vertex layers use `pointsX × pointsZ` samples. A `.f32` vertex layer uses four little-endian bytes per sample. The version 1 `material-surface.u8` used by Starter Worksite is 16 byte layers of `cellsX × cellsZ` each.
 - The map content hash is SHA-256 over the uncompressed bytes of each entry in archive order, excluding `manifest.json`. Preserve archive order or regenerate the hash after rebuilding the package.
-- Open the map from **Create New Game** in the map session. Verify you can reach gameplay, see the authored terrain and move around the spawn. Save and confirm the save slot shows your map's name. Test any stock asset references against the target game build.
+- Choose the map in the launcher's **Launch map game** dialog. Verify you can reach gameplay, see the authored terrain and move around the spawn. Save and confirm the save slot shows your map's name. Test any stock asset references against the target game build.
 - After enabling placements, check the **Worksite Mods** variant in a new world. A layout in `project.json` establishes where the stock object spawns. Interact with facilities in-game to check the working area, access and clearance.
 
 See [install steps and common errors](docs/INSTALLING-MODS.md) for the launcher workflow.

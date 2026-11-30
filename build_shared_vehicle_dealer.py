@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from hashlib import file_digest
+import re
 from struct import iter_unpack, pack, pack_into, unpack_from
 
 from build_volvo_additive_probe import assemble
@@ -26,7 +27,17 @@ class EnabledVehicle:
     thumbnail: bytes | None = None
 
 
-def build(source, target, enabled):
+TIPPER_INPUT_SHA256 = "ea1458a1a26ba8dec6fe7e349ba8feb8e7b901c305b643d9467ada5ab1c86680"
+
+
+def map_profile(value):
+    if not isinstance(value, str) or not re.fullmatch(r"gws-map-[0-9a-f]{12}", value):
+        raise ValueError("Invalid map save profile")
+    return value.encode("ascii")
+
+
+def build(source, target, enabled, *, tipper=False, profile_name=None):
+    row_count = ROW_COUNT + int(tipper)
     mods = sorted(enabled, key=lambda mod: mod.mod_id)
     if not 1 <= len(mods) <= len(OFFER_SLOTS):
         raise ValueError(f"Enable between 1 and {len(OFFER_SLOTS)} vehicle packages")
@@ -37,20 +48,21 @@ def build(source, target, enabled):
     if len(PROFILE) != len(b"groundwork-vlv-probe"):
         raise ValueError("The isolated profile must have the native profile length")
     with source.open("rb") as stream:
-        if file_digest(stream, "sha256").hexdigest() != INPUT_SHA256:
+        if file_digest(stream, "sha256").hexdigest() != (TIPPER_INPUT_SHA256 if tipper else INPUT_SHA256):
             raise ValueError("This probe requires the verified 0.1.4.8 live-display build")
     image = bytearray(source.read_bytes())
     pe = pefile.PE(data=image, fast_load=True)
     optional = pe.OPTIONAL_HEADER
     base = optional.ImageBase
     tail = pe.sections[-1]
-    flags = next(section for section in pe.sections if section.Name.rstrip(b"\0") == b".cabdata")
-    if tail.Name.rstrip(b"\0") != b".lcdrpm" or tail.PointerToRawData + tail.SizeOfRawData != len(image):
+    flags = next(section for section in pe.sections if section.Name.rstrip(b"\0") == (b".ptodata" if tipper else b".cabdata"))
+    if tail.Name.rstrip(b"\0") != (b".tipshop" if tipper else b".lcdrpm") or tail.PointerToRawData + tail.SizeOfRawData != len(image):
         raise ValueError("Unexpected private PE layout")
-    if flags.Misc_VirtualSize != 0x18 or flags.SizeOfRawData < 0x20:
+    flag_offset = 0x40 if tipper else 0x18
+    if flags.Misc_VirtualSize != flag_offset or flags.SizeOfRawData <= flag_offset:
         raise ValueError("No reserved writable byte for the delivery tag")
-    flag = base + flags.VirtualAddress + 0x18
-    pack_into("<I", image, flags.get_field_absolute_offset("Misc_VirtualSize"), 0x19)
+    flag = base + flags.VirtualAddress + flag_offset
+    pack_into("<I", image, flags.get_field_absolute_offset("Misc_VirtualSize"), flag_offset + 1)
 
     origin = base + tail.VirtualAddress + tail.SizeOfRawData
     body = bytearray()
@@ -154,8 +166,11 @@ def build(source, target, enabled):
             raise ValueError(f"Invalid PNG dealer thumbnail for {mod.mod_id}")
         image_slug = f"gwm{index:02d}".encode("ascii")
         thumbnails.append((index, kind, image_slug, artwork))
-    profile = append(PROFILE)
-    stock = read(CATALOGUE, ROW_SIZE * ROW_COUNT)
+    profile = append(map_profile(profile_name) if profile_name is not None else
+                     b"groundwork-mix-test0" if tipper else PROFILE)
+    table_site = 0x144C16AD3
+    table_address = table_site + 7 + unpack_from("<i", read(table_site, 7), 3)[0] if tipper else CATALOGUE
+    stock = read(table_address, ROW_SIZE * row_count)
     row = stock[STOCK_INDEX * ROW_SIZE:(STOCK_INDEX + 1) * ROW_SIZE]
     if row[52:54] != bytes([0, STOCK_KIND]):
         raise ValueError("Unexpected WL-19 catalogue record")
@@ -168,7 +183,7 @@ def build(source, target, enabled):
         offers.extend(offer)
     # The late texture binding pass scans two catalogue rows per iteration.
     # Keep its second comparison in bounds when the final row is unpaired.
-    padding = bytes(52) + b"\xff\xff" + bytes(2) if len(mods) % 2 else b""
+    padding = bytes(52) + b"\xff\xff" + bytes(2) if (row_count + len(mods)) % 2 else b""
     catalogue = append(stock + offers + padding, 8)
     for site, register, index in (
         (0x144C16AD3, b"\x48\x8d\x15", 0),
@@ -176,11 +191,11 @@ def build(source, target, enabled):
         (0x144C16B2E, b"\x48\x8d\x15", 0),
     ):
         offset = index * ROW_SIZE
-        rip_ref(site, register, CATALOGUE + offset, catalogue + offset)
-    count = ROW_COUNT + len(mods)
-    immediate(0x144C16B5B, -(ROW_COUNT + 1) * ROW_SIZE, -(count + 1) * ROW_SIZE)
-    immediate(0x144C16BAB, -(ROW_COUNT + 1) * ROW_SIZE, -(count + 1) * ROW_SIZE)
-    immediate(0x144C16C14, ROW_COUNT * ROW_SIZE, count * ROW_SIZE)
+        rip_ref(site, register, table_address + offset, catalogue + offset)
+    count = row_count + len(mods)
+    immediate(0x144C16B5B, -(row_count + 1) * ROW_SIZE, -(count + 1) * ROW_SIZE)
+    immediate(0x144C16BAB, -(row_count + 1) * ROW_SIZE, -(count + 1) * ROW_SIZE)
+    immediate(0x144C16C14, row_count * ROW_SIZE, count * ROW_SIZE)
     for site in (0x144C16B8A, 0x144C3264A):
         immediate(site, 0x108211B0, 0x108211B0 & ~offer_mask)
 
@@ -188,7 +203,7 @@ def build(source, target, enabled):
     checks = []
     refs = {}
     for index, (kind, _) in enumerate(entries):
-        refs[f"row_{index}"] = catalogue + (ROW_COUNT + index) * ROW_SIZE
+        refs[f"row_{index}"] = catalogue + (row_count + index) * ROW_SIZE
         checks.append(f"""
             cmp dl, {kind}
             jne row_next_{index}
@@ -205,31 +220,31 @@ def build(source, target, enabled):
     # The showroom uses the catalogue row to address its preview vector.
     # Extend the vector and keep the additional offer IDs distinct in the
     # image asset names. Offers without artwork retain the stock fallback.
-    if thumbnails:
+    if thumbnails or tipper:
         for site, old, new, fmt in (
-            (0x143B54A07, ROW_COUNT, count, "<b"),
-            (0x143B54A2E, ROW_COUNT - 1, count - 1, "<b"),
-            (0x143B54A43, ROW_COUNT, count, "<i"),
-            (0x143B54A4A, -ROW_COUNT, -count, "<b"),
-            (0x143B54A5F, ROW_COUNT * 24, count * 24, "<i"),
-            (0x143B54A6A, ROW_COUNT * 24 + 8, count * 24 + 8, "<i"),
-            (0x143B54B10, ROW_COUNT, count, "<i"),
-            (0x143B54B76, ROW_COUNT - 1, count - 1, "<b"),
-            (0x143B54B83, ROW_COUNT - 1, count - 1, "<b"),
-            (0x143B54B9A, ROW_COUNT - 2, count - 2, "<b"),
-            (0x143B54BF4, -(ROW_COUNT - 1), -(count - 1), "<b"),
-            (0x143B54C22, ROW_COUNT - 1, count - 1, "<i"),
-            (0x143B54CD7, ROW_COUNT, count, "<b"),
-            (0x143B54CD9, ROW_COUNT, count, "<i"),
+            (0x143B54A07, row_count, count, "<b"),
+            (0x143B54A2E, row_count - 1, count - 1, "<b"),
+            (0x143B54A43, row_count, count, "<i"),
+            (0x143B54A4A, -row_count, -count, "<b"),
+            (0x143B54A5F, row_count * 24, count * 24, "<i"),
+            (0x143B54A6A, row_count * 24 + 8, count * 24 + 8, "<i"),
+            (0x143B54B10, row_count, count, "<i"),
+            (0x143B54B76, row_count - 1, count - 1, "<b"),
+            (0x143B54B83, row_count - 1, count - 1, "<b"),
+            (0x143B54B9A, row_count - 2, count - 2, "<b"),
+            (0x143B54BF4, -(row_count - 1), -(count - 1), "<b"),
+            (0x143B54C22, row_count - 1, count - 1, "<i"),
+            (0x143B54CD7, row_count, count, "<b"),
+            (0x143B54CD9, row_count, count, "<i"),
         ):
             immediate(site, old, new, fmt)
-        rip_ref(0x143B54CFD, b"\x4c\x8d\x35", CATALOGUE + 53, catalogue + 53)
+        rip_ref(0x143B54CFD, b"\x4c\x8d\x35", table_address + 53, catalogue + 53)
         immediate(0x143B54D8F, 0x108211B0, 0x108211B0 & ~offer_mask)
 
-        rip_ref(0x143B54F88, b"\x4c\x8d\x3d", CATALOGUE, catalogue)
+        rip_ref(0x143B54F88, b"\x4c\x8d\x3d", table_address, catalogue)
         pair_end = 0x6D + ((count + 1) // 2) * (2 * ROW_SIZE)
         for site in (0x143B55396, 0x143B553D2):
-            immediate(site, 0x92D, pair_end)
+            immediate(site, 0x6D + ((row_count + 1) // 2) * (2 * ROW_SIZE), pair_end)
 
         names, slugs = [], []
         for index, kind, image_slug, _ in thumbnails:
@@ -242,14 +257,16 @@ def build(source, target, enabled):
             slug_next_{index}:
             """)
             slugs.append(literal(f"image_slug_{index}", image_slug))
-        jump(0x144C3EBE0, bytes.fromhex("89d0ba0a000000"), stub(f"""
+        art_site = 0x144C3EBE0
+        art_before = read(art_site, 7) if tipper else bytes.fromhex("89d0ba0a000000")
+        art_fallback = (f"jmp {art_site + 5 + unpack_from('<i', art_before, 1)[0]}" if tipper else
+                        "mov eax, edx; mov edx, 0xa; jmp 0x144c3ebe7")
+        jump(art_site, art_before, stub(f"""
             test cl, cl
             jne stock
             {"".join(names)}
         stock:
-            mov eax, edx
-            mov edx, 0xa
-            jmp 0x144c3ebe7
+            {art_fallback}
             {"\n".join(slugs)}
         """))
 
@@ -258,7 +275,7 @@ def build(source, target, enabled):
         preview_rows.append(f"""
             cmp ebx, {kind}
             jne preview_next_{index}
-            mov eax, {ROW_COUNT + index}
+            mov eax, {row_count + index}
             jmp 0x144c16d6c
         preview_next_{index}:
         """)
@@ -395,10 +412,15 @@ def build(source, target, enabled):
         """)
     resolver = 0x144A82DB0
     previous = read(resolver, 8)
-    if previous[:1] != b"\xe9" or previous[5:] != b"\x90" * 3:
-        raise ValueError("Expected the per-machine model selector")
-    stock_resolver = resolver + 5 + unpack_from("<i", previous, 1)[0] + 0x400
-    need(stock_resolver, bytes.fromhex("4157415641554154"))
+    if tipper:
+        if previous != bytes.fromhex("4157415641554154"):
+            raise ValueError("Expected the stock model resolver")
+        stock_resolver = stub(f"push r15; push r14; push r13; push r12; jmp {resolver + len(previous)}")
+    else:
+        if previous[:1] != b"\xe9" or previous[5:] != b"\x90" * 3:
+            raise ValueError("Expected the per-machine model selector")
+        stock_resolver = resolver + 5 + unpack_from("<i", previous, 1)[0] + 0x400
+        need(stock_resolver, bytes.fromhex("4157415641554154"))
     jump(resolver, previous, stub(f"""
         cmp r8, qword ptr [rdx + 0x2e50]
         jae stock
@@ -424,7 +446,7 @@ def build(source, target, enabled):
         if old[:3] != b"\x48\x8d\x15":
             raise ValueError("Unexpected project profile reference")
         old_profile = site + 7 + unpack_from("<i", old, 3)[0]
-        need(old_profile, b"groundwork-vlv-probe")
+        need(old_profile, b"groundwork-tipper-v1" if tipper else b"groundwork-vlv-probe")
         rip_ref(site, old[:3], old_profile, profile)
 
     def call_target(site):
@@ -537,7 +559,7 @@ def build(source, target, enabled):
 
     original_relocations = pe.get_data(relocation_directory.VirtualAddress, relocation_directory.Size)
     pages = {}
-    for index in range(ROW_COUNT + len(mods)):
+    for index in range(row_count + len(mods)):
         for offset in (0, 16):
             rva = catalogue - base + index * ROW_SIZE + offset
             page = rva & ~0xFFF

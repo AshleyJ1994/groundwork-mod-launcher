@@ -32,6 +32,7 @@ LAUNCH_EXE = "Groundwork Vehicle Mod.exe"
 sys.path.insert(0, str(PROJECT))
 import build_volvo_override as backend
 from vehicle_package import pack_vehicle, read_package
+from vehicle_tipper import PTO, TIPPER, TIPPER_EXE_SHA, build_seed, read_addon
 
 SOURCE_TO_DISK = {source: filename for filename, source in backend.LOADER_AUDIO.values()}
 REQUIRED_FILES = (
@@ -318,23 +319,47 @@ SHARED_EXE = "Groundwork Shared Vehicle Mods.exe"
 SHARED_SEED = PROJECT / "rea-backends" / "Per-machine-playtest" / "Volvo Additive Live Displays.exe"
 
 
-def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *, builder_fingerprint=None):
+def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *,
+                   builder_fingerprint=None, profile_name=None):
     """Stage one 0.1.4.8 runtime with this exact selection of packages."""
-    from build_shared_vehicle_dealer import EnabledVehicle, INPUT_SHA256, OFFER_SLOTS, build
+    from build_shared_vehicle_dealer import EnabledVehicle, INPUT_SHA256, OFFER_SLOTS, build, map_profile
 
+    profile = map_profile(profile_name) if profile_name is not None else None
     packages = tuple(packages)
-    if not 1 <= len(packages) <= len(OFFER_SLOTS):
-        raise ValueError(f"Select between 1 and {len(OFFER_SLOTS)} packages.")
+    if not packages or len(packages) > len(OFFER_SLOTS) + 2:
+        raise ValueError("Choose supported vehicle packages and their dependencies.")
     stock = stock_files(game)
     if digest(stock / "game.exe") != backend.STEAM_0148:
         raise ValueError("Shared vehicles require the checked Steam 0.1.4.8 build.")
-    if not SHARED_SEED.is_file() or digest(SHARED_SEED) != INPUT_SHA256:
+    addons = {}
+    vehicles = []
+    for path in packages:
+        if path.suffix.casefold() == ".gwsmod":
+            addon = read_addon(path)
+            mod_id = addon.metadata["mod_id"]
+            if mod_id in addons:
+                raise ValueError(f"Duplicate add-on: {mod_id}")
+            addons[mod_id] = addon
+        else:
+            vehicles.append((read_package(path), digest(path)))
+    tipper = addons.get(TIPPER)
+    pto = addons.get(PTO)
+    if tipper and not pto:
+        raise ValueError("Enable Groundwork PTO. It is required by the UK Aggregate Tipper.")
+    if pto and not tipper:
+        raise ValueError("Groundwork PTO is a dependency of the UK Aggregate Tipper.")
+    if len(vehicles) > len(OFFER_SLOTS) or (not vehicles and not tipper):
+        raise ValueError(f"Choose a trailer or between 1 and {len(OFFER_SLOTS)} loader packages.")
+    if not tipper and (not SHARED_SEED.is_file() or digest(SHARED_SEED) != INPUT_SHA256):
         raise ValueError("The verified shared-loader runtime template is missing or changed.")
-    verified = sorted(((read_package(path), digest(path)) for path in packages),
-                      key=lambda entry: entry[0].mod_id)
-    identifiers = [package.mod_id for package, _ in verified]
+    verified = sorted(vehicles, key=lambda entry: entry[0].mod_id)
+    identifiers = [package.mod_id for package, _ in verified] + list(addons)
     if len(set(identifiers)) != len(identifiers):
         raise ValueError("Select only one package for each distinct mod ID.")
+    addon_files = {}
+    if tipper:
+        addon_files = {"assets/tipper-preview.pak": tipper.payloads["tipper-preview.pak"], **pto.payloads}
+        addon_files["steam_appid.txt"] = b"5306540\r\n"
 
     volvo_art = SHARED_SEED.with_name("Volvo L120H Dealer.png")
     enabled = [
@@ -347,11 +372,14 @@ def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *, build
     ]
     inputs = {
         "game_version": "0.1.4.8",
+        "map_profile": profile_name,
         "thumbnail_sha256": {mod.mod_id: sha256(mod.thumbnail).hexdigest()
                              for mod in enabled if mod.thumbnail is not None},
         "stock_exe_sha256": backend.STEAM_0148,
         "stock_pack_stamp": list(pack_stamp(stock / "assets" / "assets.pak")),
-        "template_sha256": INPUT_SHA256,
+        "template_sha256": TIPPER_EXE_SHA if tipper else INPUT_SHA256,
+        "addon_sha256": {mod_id: {name: sha256(data).hexdigest() for name, data in addon.payloads.items()}
+                         for mod_id, addon in addons.items()},
         "builder_sha256": builder_fingerprint or digest(PROJECT / "build_shared_vehicle_dealer.py"),
         "mods": [{"id": package.mod_id, "name": package.name, "package_sha256": checksum}
                  for package, checksum in verified],
@@ -363,7 +391,9 @@ def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *, build
         record = json.loads((target / "shared.json").read_text(encoding="utf-8"))
         if (any(record.get(key) != value for key, value in inputs.items())
                 or record.get("runtime_sha256") != digest(target / SHARED_EXE)
-                or list(pack_stamp(target / "assets" / "assets.pak")) != inputs["stock_pack_stamp"]):
+                or list(pack_stamp(target / "assets" / "assets.pak")) != inputs["stock_pack_stamp"]
+                or any(not (target / name).is_file() or digest(target / name) != sha256(data).hexdigest()
+                       for name, data in addon_files.items())):
             raise ValueError(f"The prepared shared runtime changed on disk: {target}")
         return target
 
@@ -379,7 +409,18 @@ def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *, build
             shutil.copytree(stock / "shaders", stage / "shaders")
         shutil.copytree(stock / "assets", stage / "assets", copy_function=copy_asset,
                         ignore=stock_asset_ignore)
-        build(SHARED_SEED, stage / SHARED_EXE, enabled)
+        if tipper:
+            executable = stage / SHARED_EXE
+            if enabled:
+                seed = Path(temporary) / "tipper.exe"
+                build_seed(stock / "game.exe", tipper, seed)
+                build(seed, executable, enabled, tipper=True, profile_name=profile_name)
+            else:
+                build_seed(stock / "game.exe", tipper, executable, profile=profile)
+            for name, data in addon_files.items():
+                (stage / name).write_bytes(data)
+        else:
+            build(SHARED_SEED, stage / SHARED_EXE, enabled, profile_name=profile_name)
         receipt = inputs | {"runtime_sha256": digest(stage / SHARED_EXE)}
         (stage / "shared.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         try:

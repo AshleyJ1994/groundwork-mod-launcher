@@ -20,9 +20,9 @@ The library shows installed, enabled, disabled and on-demand or stored counts. *
 
 ## Runtime support
 
-- Vehicles use the tested 0.1.4.8 Steam build and the matching local Volvo Additive Live Displays.exe template. The helper expects this template in rea-backends/Per-machine-playtest. The expected hash lives in build_shared_vehicle_dealer.py. The template and its artwork are external inputs.
-- Maps and world placements use a separate Windows Groundwork 0.1.4.7 folder. Follow the [map setup guide](docs/INSTALLING-MODS.md#map-game-folder-0147) to select your own copy and add the matching Menu Map Selector data. The launcher stages the map session with an isolated save profile.
-- Select a Worksite Mods map variant in New Game to apply enabled placements. Place stock props and gameplay prototypes using the package examples. Maps and vehicles target different game builds.
+- Vehicles use the tested 0.1.4.8 Steam build. Loader-only sessions use the matching local Volvo Additive Live Displays.exe template. The helper expects this template in rea-backends/Per-machine-playtest. The expected hash lives in build_shared_vehicle_dealer.py. The template and its artwork are external inputs.
+- Maps and world placements run on the tested 0.1.4.8 Steam build. Choose the map in the launcher. To reopen existing legacy worlds, follow the [legacy map setup guide](docs/INSTALLING-MODS.md#map-game-folder-0147). Put the original Menu Map Selector 0.3.2 build data for 0.1.4.7 in Vehicle Mod Loader/NativeLauncher/MapPatch. The expected filenames are menu-patch-data.json and menu-payload.bin. The launcher stages and verifies a separate executable, then configures an isolated map save profile.
+- Enable placement packages before choosing their target map in the launcher. On 0.1.4.8 each map, placement and vehicle combination has its own mod save.
 
 ## Author a mod
 
@@ -30,11 +30,11 @@ The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle
 
 ## Download mods
 
-- [Blackridge Quarry](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/Blackridge_Quarry.groundwork-simulator-map). Map for Groundwork 0.1.4.7.
+- [Blackridge Quarry](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/Blackridge_Quarry.groundwork-simulator-map). Map for Groundwork 0.1.4.8 through the launcher. The legacy 0.1.4.7 menu is also available.
 
   <img src="docs/mod-screenshots/blackridge-quarry.webp" alt="Blackridge Quarry map overview showing the benches, haul road and settling pond" width="680">
 
-- [High Fell Quarries v7](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/High_Fell_Quarries_v7.groundwork-simulator-map). Map for Groundwork 0.1.4.7.
+- [High Fell Quarries v7](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/High_Fell_Quarries_v7.groundwork-simulator-map). Map for Groundwork 0.1.4.8 through the launcher. The legacy 0.1.4.7 menu is also available.
 
   <img src="docs/mod-screenshots/high-fell-quarries-v7.webp" alt="High Fell Quarries v7 map overview showing the reservoir and quarry roads" width="680">
 
@@ -42,7 +42,7 @@ The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle
 
   <img src="docs/mod-screenshots/volvo-l120h.jpg" alt="Volvo L120H with its bucket raised beside the haul road in Groundwork Simulator" width="680">
 
-- [UK Aggregate Tipper](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/UK-Aggregate-Tipper.zip). Standalone installer for the supported 0.1.4.8 Steam build. See the README inside the ZIP.
+- [UK Aggregate Tipper](downloads/uk-aggregate-tipper.gwsmod?raw=1) and its required [Groundwork PTO](downloads/groundwork-pto.gwsmod?raw=1). Import both with the current launcher for Steam 0.1.4.8. The [standalone ZIP](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/UK-Aggregate-Tipper.zip) remains available for legacy standalone saves.
 
   <img src="docs/mod-screenshots/uk-aggregate-tipper.jpg" alt="UK Aggregate Tipper hitched to a truck with its tipper bed raised in Groundwork Simulator" width="680">
 
@@ -59,7 +59,7 @@ For installation notes and compatibility, see [Groundwork Mods Preview 1](https:
 | Prefabs | [Starter Site Cabin](examples/starters/starter-site-cabin.gwsmod?raw=1) | Place a stock house prop on the main map. |
 | Scripts / Tools | [Starter Tool](examples/starters/starter-tool.cmd?raw=1) | Save the CMD file, select **Scripts / Tools**, then import it. **Run script** prints a message and waits for a key. |
 
-Import the archives directly with **Import mods**. To inspect one locally, open it with a ZIP utility or give a copy the extension `.zip`. Import the original filename. The three placement packages target `main-map-v2`. Enable them together, choose **Launch map game**, then select **MAIN MAP v2 · Worksite Mods** in **New Game**. The Starter Worksite is a separate map. Runtime prerequisites are listed above.
+Import the archives directly with **Import mods**. To inspect one locally, open it with a ZIP utility or give a copy the extension `.zip`. Import the original filename. The three placement packages target `main-map-v2`. Enable them together, choose **Launch map game**, then select **MAIN MAP v2** with the enabled placements in the launcher. The Starter Worksite is a separate map. Runtime prerequisites are listed above.
 
 The vehicle is a low-poly import example. Its driving, animation and fit in the WL-19 runtime require playtesting. The three placement JSON files in [examples](examples/) are editable, and [the example builder](examples/build_starters.py) regenerates the five archives using Python and Pillow.
 

@@ -4,7 +4,7 @@
 
 1. Build the launcher with [build.ps1](../build.ps1), or use the Windows launcher build. Keep the `NativeLauncher` folder beside the launcher executable so it can find the bundled vehicle builder and map selector data.
 2. In **Settings**, select the Steam game folder that directly contains `game.exe`. Use the game's **Browse local files** action in Steam if you need the path. The launcher creates `Mods` inside that directory.
-3. For maps and world placements, follow [Map game folder (0.1.4.7)](#map-game-folder-0147). Leave this field blank if you only use vehicles or tools. Vehicle sessions use the checked 0.1.4.8 Steam build and the local shared runtime template listed in [the README](../README.md#runtime-support).
+3. Maps, placements and vehicle sessions use the checked 0.1.4.8 Steam build. Loader-only sessions also require the local shared runtime template listed in [the README](../README.md#runtime-support). Configure the [optional 0.1.4.7 copy](#map-game-folder-0147) to reopen saves made with the legacy map menu.
 4. Download a starter from the [package list](../README.md#download-starter-packages) and keep its extension. Choose **Import mods**. For a standalone script or tool, open **Scripts / Tools** before importing.
 
 Example layout on Windows:
@@ -28,9 +28,9 @@ Keep packages as files at the top level of `Mods`. The launcher scans that direc
 
 1. Locate your own Windows Groundwork Simulator 0.1.4.7 backup. Keep it in a separate folder outside your regular Steam game directory. You can name it anything. For example, `C:\Games\Groundwork 0.1.4.7` should directly contain `game.exe` and `assets\assets.pak`.
 2. Download and extract [Menu Map Selector v0.3.2](https://github.com/Set5dot0/groundwork-simulator-mods/releases/tag/menu-map-selector-v0.3.2) by SetAName. Copy `menu-patch-data.json` and `menu-payload.bin` from its `builds/0.1.4.7` folder into `NativeLauncher/MapPatch` beside the launcher. The launcher applies these files to a private game session.
-3. Open launcher **Settings**, select **Browse** beside **Map game folder (0.1.4.7)**, pick the folder from step 1, and save. Import a map, then choose **Launch map game** and select it in **New Game**.
+3. Open launcher **Settings**, select **Browse** beside **Map game folder (0.1.4.7)**, pick the folder from step 1, and save. Import a map, then choose **Launch map game**, open the legacy map menu and select the map in **New Game**.
 
-If you only have Steam 0.1.4.8, you need a separate compatible 0.1.4.7 copy for this map setup. The launcher does not download earlier game builds.
+Leave the legacy folder blank if you only use Steam 0.1.4.8. The launcher does not download earlier game builds.
 
 ## Install, update and disable
 
@@ -43,13 +43,23 @@ If you only have Steam 0.1.4.8, you need a separate compatible 0.1.4.7 copy for 
 ## Choose the right game session
 
 - **Vehicles** → **Launch game** opens the shared vehicle session and its configured slot. Open the Field Journal, choose **Machine Dealer**, and look for the name from the mod manifest. For the starter, buy **Starter Loader**, then use **Tab** to cycle to the delivered vehicle.
-- **Maps** → **Launch map game** opens the map-enabled copy. Choose **Create New Game**, select **Starter Worksite**, and use an empty slot in the map profile.
-- **Items**, **Production Facilities** and **Prefabs** → enable the desired placement packages and use **Launch map game**. Select **MAIN MAP v2 · Worksite Mods** to test the three placement starters. Each placement package declares its target map. The Starter Worksite is a separate custom map.
+- **Maps** → **Launch map game** shows the enabled maps. Select **Starter Worksite** and launch. The launcher reuses the same local save for each map and placement combination.
+- **Items**, **Production Facilities** and **Prefabs** → enable the desired placement packages and use **Launch map game**. Select **MAIN MAP v2** with the three enabled packages to test the placement starters. Each placement package declares its target map. The Starter Worksite is a separate custom map.
 - **Launch stock game** is available in the vehicle view when the enabled vehicle count is zero. Stock Steam launch is also available independently from Steam.
 
 For stock WL-19 plus Volvo, enable the Volvo package alone in **Vehicles** and open the shared vehicle session. The stock WL-19 remains in the game and in the dealer. The Volvo L120H has its own offer. The Starter Loader package is optional for vehicle authors.
 
-Map sessions and shared vehicle sessions use distinct save profiles. To resume a shared vehicle save, keep the same enabled packages. Test a change to the vehicle selection in another slot before using it in an established world.
+Map sessions and shared vehicle sessions use distinct save profiles. Choose **Open legacy 0.1.4.7 map menu** to use the existing legacy map slots. Changing the contents of a map or its enabled placement set creates a separate 0.1.4.8 world. To resume a shared vehicle save, keep the same enabled packages. Test a change to the vehicle selection in another slot before using it in an established world.
+
+## Use the tipper and its PTO together
+
+Install the two packages from the [downloads](../README.md#download-mods). The **UK Aggregate Tipper** appears under **Vehicles**. **Groundwork PTO** appears under **Scripts / Tools** as a runtime dependency. Enable the trailer. The launcher enables its installed PTO and prevents disabling it while the trailer is enabled.
+
+You can enable the Volvo and the tipper together. The stock WL-19 and Platform Trailer remain available. The tipper's stock towing physics drive an animated tipping body and tailgate. The shared tipper runtime uses the stock WL-19 instrumentation for loader mods. Use the regular Volvo-only runtime for the Volvo's separate live-display integration.
+
+For the tipper, hitch a compatible tractor and park. **Numpad 0** engages PTO, **8** raises, **5** holds, **2** lowers and **9** toggles the PTO panel. In a custom map, tick **Include enabled vehicle mods** when launching. The map, placement packages and vehicle selection form its own local save profile.
+
+The legacy standalone tipper ZIP remains available for old standalone saves. For a new installation, use the two packages and the current launcher.
 
 ## Troubleshooting
 
@@ -59,8 +69,7 @@ Map sessions and shared vehicle sessions use distinct save profiles. To resume a
 | The package imports but starts disabled | Files picked up by Refresh require **Enable**. Imported updates keep the previous state. |
 | A file appears in Folder issues | Open the issue details. A duplicate can be resolved by keeping one copy with the declared ID. Correct a malformed archive with the authoring guide. |
 | There is no dealer entry | Confirm that the package is enabled in **Vehicles**, then use **Launch game** on the matching Steam build. The mod appears under its manifest name. |
-| The launcher asks for a map game folder | Follow [Map game folder (0.1.4.7)](#map-game-folder-0147). Select the folder that directly contains the 0.1.4.7 game executable and assets. |
-| The game rejects a selected map | Check the map export's terrain entries, byte counts and checksum. Test the export by creating a world in an empty slot. |
+| The game rejects a selected map | Check the Steam build, the map export's terrain entries, byte counts and checksum. Launch a fresh map or placement combination from the launcher. |
 | A placement variant fails to build | Check `target_map`, enable the target if it is custom, and confirm that every asset ID and X/Z position is valid for that map. |
 | Windows cannot create or write Mods | Check that the configured game directory is writable by your Windows account. The game can also be installed through Steam in a writable library. |
 | Launch says the shared template is missing | Follow the exact compatibility paths in the README. A matching game build and the verified local runtime template are separate prerequisites. |
