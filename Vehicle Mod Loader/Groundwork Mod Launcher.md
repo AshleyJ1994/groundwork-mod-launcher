@@ -1,6 +1,6 @@
 # Groundwork Mod Launcher
 
-Open **Groundwork Mod Launcher.exe** in this folder.
+Open **Groundwork Mod Launcher.exe** in this folder. The Mods folder lives inside the game directory selected under Settings. Use **Open Mods** to open it and **Refresh** after dropping in or removing packages. The counts show installed, enabled, disabled and on-demand or stored packages. Files discovered in Mods start disabled for game sessions.
 
 - **Vehicles** imports .gwsvehicle packages. Enable the vehicles you want and choose **Launch game**. They appear in the Machine Dealer in the shared 0.1.4.8 runtime. The launcher keeps the separate vehicle save profile and the original game files.
 - **Maps** imports .groundwork-simulator-map packages. Enable the maps and choose **Launch map game**. The launcher stages a separate 0.1.4.7 session with Menu Map Selector patch data by SetAName. Choose the map from **New Game**. Map sessions use a separate save profile. Settings points to the existing 0.1.4.7 test copy by default.

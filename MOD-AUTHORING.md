@@ -6,7 +6,7 @@
 
 | Category | Import format | Required contents |
 | --- | --- | --- |
-| Vehicles | `.gwsvehicle` ZIP | Root `manifest.json`, root `model.glb`, optional named `audio/*.wav` |
+| Vehicles | `.gwsvehicle` ZIP | Root `manifest.json`, root `model.glb`, optional `thumbnail.png` and named `audio/*.wav` |
 | Maps | `.groundwork-simulator-map` ZIP export | Root `manifest.json`, root `project.json`, terrain binaries and other entries from the export |
 | Items | `.gwsmod` ZIP | Root `manifest.json` with `category` set to `Items` and item placements |
 | Production Facilities | `.gwsmod` ZIP | Root `manifest.json` with `category` set to `Production Facilities` and facility placements |
@@ -25,12 +25,13 @@ Import a `.gwsvehicle` ZIP with `manifest.json` and `model.glb` at its root. Use
 my-loader.gwsvehicle
 ├── manifest.json
 ├── model.glb
+├── thumbnail.png                   optional
 └── audio/                          optional
     ├── Engine_low_exterior.wav
     └── Hydraulic_lift.wav
 ```
 
-An archive without audio contains two files. Its manifest has these exact fields:
+An archive with no optional payloads contains two files. Its manifest has these exact fields:
 
 ```json
 {
@@ -67,7 +68,7 @@ $env:PYTHONPATH = (Resolve-Path './Vehicle Mod Loader').Path
 python -c "from vehicle_package import pack_vehicle; pack_vehicle('my-loader.gwsvehicle', 'My Loader', 'my-loader.glb', mod_id='my-loader')"
 ```
 
-Use the `wl19` runtime profile for a new loader. The schema also recognises `volvo-full-dash`. Optional WAV files go under `audio/` in the archive. Pass the source directory as `audio_dir` to the packer. Recognised names include `Engine_low_exterior.wav`, `Engine_load_exterior.wav`, `Engine_accel_exterior.wav`, `Bucket_entry.wav`, `Hydraulic_pressure.wav` and `Hydraulic_lift.wav`. See `AUDIO_TARGETS` for the full list. The current shared dealer build uses the packaged GLB and name. It has no general per-mod audio, dashboard or thumbnail binding. The Volvo dealer art is a separate local input specific to that build.
+Use the `wl19` runtime profile for a new loader. The schema also recognises `volvo-full-dash`. Optional WAV files go under `audio/` in the archive. Pass the source directory as `audio_dir` to the packer. Recognised names include `Engine_low_exterior.wav`, `Engine_load_exterior.wav`, `Engine_accel_exterior.wav`, `Bucket_entry.wav`, `Hydraulic_pressure.wav` and `Hydraulic_lift.wav`. See `AUDIO_TARGETS` for the full list. The shared dealer uses the GLB, name and optional thumbnail. To supply dealer art, add a root `thumbnail.png` with an optional `thumbnail` manifest record using `path`, `size` and `sha256`. Use a PNG up to 1024 × 1024 px and 2,000,000 bytes. Pass `thumbnail_path` to the packer. A package with this field requires the current launcher. The Volvo can fall back to its local dealer image. The shared builder has no general per-mod audio or dashboard binding.
 
 Import the archive, enable it and choose **Launch game**. The shared builder accepts up to ten distinct mod IDs in one session and gives them separate dealer offers. Keep the same enabled set when reopening a shared save. If you change the set, test in a separate save first.
 
@@ -162,3 +163,32 @@ For a library-only tool archive, the same root manifest layout is used with thes
   "category": "Scripts / Tools"
 }
 ```
+
+## Author and validate a release
+
+1. Choose one category and start from the matching download. Use a ZIP reader to inspect an archive while keeping its original extension for import.
+2. Give your mod a new, stable ID. Change the display name freely, but preserve the ID and category for updates. For maps, use the same rule for `slug`.
+3. Rebuild the archive with `manifest.json` directly at its root. Recompute payload checksums when you change a vehicle model or thumbnail. Use the map export tool to regenerate map data.
+4. Import into the launcher. Check the displayed name and category, then disable and enable the entry once. Restart the launcher and check that the setting persists. If distributing the file, repeat this with the file downloaded from the release.
+5. Playtest with a compatible runtime in a separate save. A successful import verifies the package contract. The game still needs to load the map or resolve the model and spawn the vehicle.
+
+### Validate a vehicle from the command line
+
+Run this from the repository root after building the helper:
+
+```powershell
+& '.\Vehicle Mod Loader\NativeLauncher\dist\Vehicle Runtime Builder.exe' --project (Get-Location).Path --validate '.\my-loader.gwsvehicle'
+```
+
+The validator reports package metadata on success. Treat model animation and joint placement as separate checks. Start in the Machine Dealer, confirm the artwork and vehicle name, then buy or hire the vehicle. Verify that the delivered model is yours, release the parking brake, drive and steer in both directions, and lift, curl and dump the bucket. Check the scene from the cab and exterior. Save and reload with the same enabled selection.
+
+The WL-19 profile provides the physical rig, control limits and mount points. The names are runtime binding names. Each mesh should use the same coordinate system as the verified rig. The starter generator makes its nodes flat with geometry baked into the GLB coordinate frame. A GLB exported from Blender that nests its meshes under an armature or helper group needs to be restructured before packing.
+
+### Check a custom map in-game
+
+- Check that the manifest and project agree on the map name, slug, point grid and origin. The normal vertex layers use `pointsX × pointsZ` samples. A `.f32` vertex layer uses four little-endian bytes per sample. The version 1 `material-surface.u8` used by Starter Worksite is 16 byte layers of `cellsX × cellsZ` each.
+- The map content hash is SHA-256 over the uncompressed bytes of each entry in archive order, excluding `manifest.json`. Preserve archive order or regenerate the hash after rebuilding the package.
+- Open the map from **Create New Game** in the map session. Verify you can reach gameplay, see the authored terrain and move around the spawn. Save and confirm the save slot shows your map's name. Test any stock asset references against the target game build.
+- After enabling placements, check the **Worksite Mods** variant in a new world. A layout in `project.json` establishes where the stock object spawns. Interact with facilities in-game to check the working area, access and clearance.
+
+See [install steps and common errors](docs/INSTALLING-MODS.md) for the launcher workflow.

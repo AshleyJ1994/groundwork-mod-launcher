@@ -340,7 +340,8 @@ def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *, build
     enabled = [
         EnabledVehicle(
             package.mod_id, package.name, package.model,
-            volvo_art.read_bytes() if package.mod_id == "volvo-l120h" else None,
+            package.thumbnail if package.thumbnail is not None else
+            volvo_art.read_bytes() if package.mod_id == "volvo-l120h" and volvo_art.is_file() else None,
         )
         for package, _ in verified
     ]

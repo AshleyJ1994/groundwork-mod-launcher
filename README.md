@@ -8,6 +8,16 @@ A Windows C# launcher for Groundwork Simulator mods. It manages map sessions, sh
 2. Run build.ps1 on Windows. The launcher is written to Vehicle Mod Loader/Groundwork Mod Launcher.exe.
 3. Point Settings at your own game copies. The game archives and executables come from your local installation.
 
+## Install and manage mods
+
+See the [installation and troubleshooting guide](docs/INSTALLING-MODS.md).
+
+Set **Steam game folder** in Settings to the folder containing Groundwork's game.exe. The launcher uses its Mods subfolder for all six categories, including packages that run through the separate map runtime. **Open Mods** opens that shared folder.
+
+Use **Import mods** to validate and copy a file. You can also drop packages directly into Mods and press **Refresh**. New game packages found this way start disabled. Imported game packages start enabled unless the mod already has a saved state. Scripts and tools are opened on demand.
+
+The library shows installed, enabled, disabled and on-demand or stored counts. **Folder issues** lists packages that failed validation and files with duplicate mod IDs. If two files have the same ID, the current selection stays active until you import the preferred file. Refresh after removing files from Mods. On the first run after upgrading, the launcher copies registered packages into the new folder and preserves their enabled state and original files.
+
 ## Runtime support
 
 - Vehicles use the tested 0.1.4.8 Steam build and the matching local Volvo Additive Live Displays.exe template. The helper expects this template in rea-backends/Per-machine-playtest. The expected hash lives in build_shared_vehicle_dealer.py. The template and its artwork are external inputs.

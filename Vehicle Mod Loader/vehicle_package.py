@@ -24,6 +24,8 @@ VERSION = 1
 EXTENSION = ".gwsvehicle"
 MANIFEST_PATH = "manifest.json"
 MODEL_PATH = "model.glb"
+THUMBNAIL_PATH = "thumbnail.png"
+MAX_THUMBNAIL = 2_000_000
 RUNTIMES = frozenset(("wl19", "volvo-full-dash"))
 WL19_PARTS = ("wheel_4", "door", "wheel_2", "front", "a2", "p2", "p1", "a1", "h2", "h3",
               "wheel_1", "body", "ground", "wheel_3")
@@ -48,9 +50,9 @@ MAX_MODEL = 128 * 1024 * 1024
 MAX_MODEL_JSON = 8 * 1024 * 1024
 MAX_AUDIO = 8 * 1024 * 1024
 MAX_TOTAL_AUDIO = 32 * 1024 * 1024
-MAX_ZIP = MAX_MODEL + MAX_TOTAL_AUDIO + 1024 * 1024
+MAX_ZIP = MAX_MODEL + MAX_TOTAL_AUDIO + MAX_THUMBNAIL + 1024 * 1024
 MAX_DIRECTORY = 64 * 1024
-MEMBER_LIMITS = {MANIFEST_PATH: MAX_MANIFEST, MODEL_PATH: MAX_MODEL}
+MEMBER_LIMITS = {MANIFEST_PATH: MAX_MANIFEST, MODEL_PATH: MAX_MODEL, THUMBNAIL_PATH: MAX_THUMBNAIL}
 MEMBER_LIMITS.update({f"audio/{name}": MAX_AUDIO for name in AUDIO_TARGETS})
 _WINDOWS_DEVICES = frozenset(("con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
                              *(f"lpt{i}" for i in range(1, 10))))
@@ -67,6 +69,7 @@ class VehiclePackage:
     runtime: str
     model: bytes
     audio: dict[str, bytes]
+    thumbnail: bytes | None = None
 
 
 def _package_path(path):
@@ -259,7 +262,16 @@ def _entry(path, data):
     return {"path": path, "size": len(data), "sha256": sha256(data).hexdigest()}
 
 
-def pack_vehicle(output_path, name, model_path, *, mod_id, runtime="wl19", audio_dir=None):
+def _thumbnail(data):
+    if len(data) < 33 or data[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR":
+        raise ValueError("The dealer thumbnail must be a PNG")
+    width, height = struct.unpack_from(">II", data, 16)
+    if not (0 < width <= 1024 and 0 < height <= 1024):
+        raise ValueError("The dealer thumbnail must be at most 1024 x 1024 px")
+    return data
+
+
+def pack_vehicle(output_path, name, model_path, *, mod_id, runtime="wl19", audio_dir=None, thumbnail_path=None):
     """Validate and create a new .gwsvehicle archive. Existing files are never overwritten."""
     destination = _package_path(output_path)
     _metadata(name, mod_id, runtime)
@@ -269,12 +281,17 @@ def pack_vehicle(output_path, name, model_path, *, mod_id, runtime="wl19", audio
     manifest = {"format": FORMAT, "version": VERSION, "name": name, "mod_id": mod_id, "runtime": runtime,
                 "model": _entry(MODEL_PATH, model),
                 "audio": {source:_entry(f"audio/{source}", data) for source,data in audio.items()}}
+    artwork = _thumbnail(_bounded_file(thumbnail_path, MAX_THUMBNAIL)) if thumbnail_path is not None else None
+    if artwork is not None:
+        manifest["thumbnail"] = _entry(THUMBNAIL_PATH, artwork)
     encoded = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
     stream = destination.open("xb")
     try:
         with stream, zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=4, allowZip64=False) as archive:
             archive.writestr(MANIFEST_PATH, encoded)
             archive.writestr(MODEL_PATH, model)
+            if artwork is not None:
+                archive.writestr(THUMBNAIL_PATH, artwork)
             for source, data in audio.items():
                 archive.writestr(f"audio/{source}", data)
     except BaseException:
@@ -379,7 +396,7 @@ def _read_archive(archive):
     members = _members(archive)
     manifest = _json(_member_data(archive, members[MANIFEST_PATH]))
     fields = {"format", "version", "name", "mod_id", "runtime", "model", "audio"}
-    if not isinstance(manifest, dict) or set(manifest) != fields or manifest["format"] != FORMAT:
+    if not isinstance(manifest, dict) or set(manifest) - {"thumbnail"} != fields or manifest["format"] != FORMAT:
         raise ValueError("Invalid vehicle package manifest")
     if type(manifest["version"]) is not int or manifest["version"] != VERSION:
         raise ValueError("Unsupported vehicle package version")
@@ -388,6 +405,8 @@ def _read_archive(archive):
     if not isinstance(audio_records, dict) or not set(audio_records) <= AUDIO_TARGETS.keys():
         raise ValueError("Manifest contains an unsupported audio clip")
     desired = {MANIFEST_PATH, MODEL_PATH, *(f"audio/{name}" for name in audio_records)}
+    if "thumbnail" in manifest:
+        desired.add(THUMBNAIL_PATH)
     if desired != members.keys():
         raise ValueError("Manifest and ZIP entries disagree")
     model = _read_payload(archive, members, manifest["model"], MODEL_PATH)
@@ -397,4 +416,6 @@ def _read_archive(archive):
         data = _read_payload(archive, members, record, f"audio/{name}")
         _wave_clip(data, name)
         audio[name] = data
-    return VehiclePackage(manifest["name"], manifest["mod_id"], manifest["runtime"], model, audio)
+    artwork = _thumbnail(_read_payload(archive, members, manifest["thumbnail"], THUMBNAIL_PATH)) \
+        if "thumbnail" in manifest else None
+    return VehiclePackage(manifest["name"], manifest["mod_id"], manifest["runtime"], model, audio, artwork)

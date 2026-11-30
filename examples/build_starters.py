@@ -36,51 +36,199 @@ def box(x, y, z, width, height, length):
     return [vertices[i] for a,b,c,d in faces for i in (a,b,c,a,c,d)]
 
 
-def wheel(x, z):
-    left, right = x - .29, x + .29
-    rim = [(0.78 + .77 * math.cos(i * math.tau / 16), z + .77 * math.sin(i * math.tau / 16))
-           for i in range(16)]
+def beam(x, y0, z0, y1, z1, width, depth):
+    angle = math.atan2(y1-y0, z1-z0)
+    y_mid, z_mid = (y0+y1)/2, (z0+z1)/2
+    return [(px, y_mid + py*math.cos(angle) + pz*math.sin(angle),
+             z_mid - py*math.sin(angle) + pz*math.cos(angle))
+            for px, py, pz in box(x, 0, 0, width, depth, math.hypot(y1-y0, z1-z0))]
+
+
+def cylinder(x, z, y, radius, half_width, segments=20):
+    left, right = x - half_width, x + half_width
+    rim = [(y + radius * math.cos(i * math.tau / segments), z + radius * math.sin(i * math.tau / segments))
+           for i in range(segments)]
     points = []
     for (y0, z0), (y1, z1) in zip(rim, rim[1:] + rim[:1]):
         a, b, c, d = (left,y0,z0), (left,y1,z1), (right,y1,z1), (right,y0,z0)
-        points.extend((a,b,c,a,c,d,(left,.78,z),b,a,(right,.78,z),d,c))
+        points.extend((a,b,c,a,c,d,(left,y,z),b,a,(right,y,z),d,c))
     return points
 
 
-def loader_glb():
+def quads(a, b, c, d):
+    return [a, b, c, a, c, d]
+
+
+def profile(x, width, outline):
+    """Extrude a convex side outline written as (z, y) pairs."""
+    clockwise = sum(z0*y1-z1*y0 for (z0,y0),(z1,y1) in zip(outline,outline[1:]+outline[:1])) < 0
+    if not clockwise:
+        outline = outline[::-1]
+    left = [(x-width/2,y,z) for z,y in outline]
+    right = [(x+width/2,y,z) for z,y in outline]
+    triangles = []
+    for i in range(1, len(outline)-1):
+        triangles.extend((left[0],left[i+1],left[i],right[0],right[i],right[i+1]))
+    for i in range(len(outline)):
+        j = (i+1) % len(outline)
+        triangles.extend(quads(left[i],left[j],right[j],right[i]))
+    return triangles
+
+
+def tyre(x, z):
+    section = ((-.277,.425),(-.306,.57),(-.292,.675),(-.215,.727),
+               (.215,.727),(.292,.675),(.306,.57),(.277,.425))
+    sidewall, tread = [], []
+    y = .78
+    def point(offset, radius, angle):
+        return x+offset, y+radius*math.cos(angle), z+radius*math.sin(angle)
+    segments = 32
+    for i in range(segments):
+        a, b = i*math.tau/segments, (i+1)*math.tau/segments
+        for (left,r0),(right,r1) in zip(section,section[1:]):
+            sidewall.extend(quads(point(left,r0,a),point(left,r0,b),point(right,r1,b),point(right,r1,a)))
+    for side in (-1,1):
+        for i in range(20):
+            a = i*math.tau/20 + side*.055
+            shape = [(.025*side,a-.12),(.252*side,a+.025),(.253*side,a+.205),(.027*side,a+.072)]
+            if side > 0:
+                shape.reverse()
+            inner = [point(offset,.697,angle) for offset,angle in shape]
+            outer = [point(offset,.772 if abs(offset)<.1 else .753,angle) for offset,angle in shape]
+            tread.extend(quads(*outer))
+            for k in range(4):
+                j = (k+1)%4
+                tread.extend(quads(inner[k],inner[j],outer[j],outer[k]))
+    return sidewall, tread
+
+
+def mudguard(x, z):
+    bands = []
+    for i in range(11):
+        a = math.radians(-64+i*128/11)
+        b = math.radians(-64+(i+1)*128/11)
+        outer = [(z+.865*math.sin(t),.78+.865*math.cos(t)) for t in (a,b)]
+        inner = [(z+.812*math.sin(t),.78+.812*math.cos(t)) for t in (b,a)]
+        bands.extend(profile(x,.57,outer+inner))
+    return bands
+
+
+def bucket_shell():
+    floor = [(4.08,.16),(3.50,.16),(3.17,.20),(2.93,.32),(2.81,.54),
+             (2.77,.79),(2.77,1.03),(2.81,1.15)]
+    shell = []
+    for (z0,y0),(z1,y1) in zip(floor,floor[1:]):
+        shell.extend(quads((-1.26,y0,z0),(1.26,y0,z0),(1.26,y1,z1),(-1.26,y1,z1)))
+        shell.extend(quads((1.26,y0-.05,z0),(-1.26,y0-.05,z0),
+                          (-1.26,y1-.05,z1),(1.26,y1-.05,z1)))
+    cheek = floor + [(3.01,1.13),(4.08,.21)]
+    for x in (-1.29,1.29):
+        shell.extend(profile(x,.09,cheek))
+    return shell
+
+
+def loader_parts():
+    paint, glass, frame, rubber, steel, lamp, tread = range(7)
+    bonnet = [(-3.43,1.15),(-.98,1.34),(-.99,2.04),(-1.48,2.16),
+              (-2.29,2.09),(-3.01,1.93),(-3.36,1.71)]
+    roof = [(-1.24,3.49),(.41,3.49),(.46,3.56),(.33,3.65),(-1.13,3.65),(-1.25,3.60)]
+    ballast = [(-3.43,.83),(-2.55,.83),(-2.55,1.17),(-3.37,1.32),(-3.53,1.19),(-3.53,.96)]
+    body = [
+        (paint, box(0,.85,-1.02,1.48,.48,2.56)+profile(0,1.55,bonnet)+profile(0,1.90,ballast)
+                +profile(0,1.67,roof)+box(0,1.87,-.40,1.57,.24,1.52)),
+        (frame, profile(0,1.40,[(-3.31,1.66),(-2.30,2.09),(-1.04,2.10),
+                                (-1.04,2.17),(-2.29,2.16),(-3.37,1.74)])
+                +box(0,1.58,-3.40,1.39,.35,.054)+box(0,2.39,-3.19,.15,1.20,.16)
+                +box(0,3.66,-1.14,.24,.13,.18)),
+        (steel, sum((box(0,1.46+i*.050,-3.433,1.20,.019,.016) for i in range(6)),[])),
+        (glass, profile(0,1.29,[(.23,2.11),(.36,2.12),(.13,3.47),(.09,3.47)])
+                +box(0,2.76,-1.086,1.28,1.33,.032)
+                +profile(-.70,.025,[(-1.06,2.14),(.34,2.14),(.12,3.46),(-1.06,3.46)])),
+    ]
+    front = [(paint,box(0,.89,1.08,1.39,.61,1.58)+
+              profile(0,1.30,[(.67,1.02),(1.86,.96),(1.43,1.41),(1.16,1.94),(.72,1.93)])
+              +box(0,1.35,.54,1.94,.13,.20))]
+    for side in (-1,1):
+        body.extend((
+            (frame, beam(side*.70,2.10,.32,3.49,.10,.075,.09)+box(side*.70,2.76,-1.09,.086,1.47,.09)
+                    +box(side*.75,3.60,-.40,.14,.16,.16)+box(side*.58,3.49,.33,.18,.14,.17)
+                    +mudguard(side*1.04,-1.63)),
+            (paint,box(side*.83,1.29,-.31,.28,.10,.42)+box(side*.91,1.01,-.31,.28,.09,.40)
+                   +box(side*.94,.74,-.31,.28,.09,.39)),
+            (steel,box(side*.97,1.56,-.54,.036,.79,.035)),
+            (lamp,box(side*.75,1.54,-3.43,.20,.11,.08)),
+        ))
+        front.extend(((frame,mudguard(side*1.04,1.64)),(lamp,box(side*.94,1.36,.64,.18,.14,.13))))
+    door_outline = [(-1.06,2.14),(-.15,2.14),(-.08,3.46),(-1.06,3.46)]
     parts = {
-        "body": box(0,.83,-1.02,1.70,.65,2.75) + box(0,1.43,-1.40,1.58,.58,1.70)
-                + box(0,2.19,-.32,1.44,.94,1.10) + box(0,2.72,-.32,1.66,.15,1.20),
-        "door": box(.735,2.15,-.33,.06,.92,.76),
-        "front": box(0,.92,1.12,1.37,.66,1.63) + box(0,1.46,1.10,1.19,1,.48),
-        "a1": box(-.49,1.07,2.14,.16,.26,1.64) + box(.49,1.07,2.14,.16,.26,1.64),
-        "a2": box(0,.26,3.28,2.62,.12,1.08) + box(0,.65,2.82,2.62,.74,.13)
-              + box(-1.26,.51,3.27,.12,.60,1.08) + box(1.26,.51,3.27,.12,.60,1.08),
-        "p1": box(0,1.23,1.79,1.04,.11,.14),
-        "p2": box(0,2.02,1.97,.15,.15,1.58),
-        "h2": box(0,.92,2.48,.16,.14,.67),
-        "h3": box(0,1.43,2.55,.24,1.11,.22),
-        "ground": [(-.1,0,-.1),(-.1,0,.1),(.1,0,.1),(-.1,0,-.1),(.1,0,.1),(.1,0,-.1)],
-        "wheel_1": wheel(1.04,1.64),
-        "wheel_2": wheel(-1.04,1.64),
-        "wheel_3": wheel(1.04,-1.63),
-        "wheel_4": wheel(-1.04,-1.63),
+        "body": body,
+        "door": [(frame, box(.70,2.77,-1.06,.065,1.37,.065)+beam(.70,2.14,-.15,3.46,-.08,.063,.064)
+                         +box(.70,2.16,-.60,.063,.08,.93)+box(.70,3.43,-.58,.063,.08,.96)),
+                 (steel,box(.735,2.50,-.22,.06,.17,.06)),
+                 (glass,profile(.70,.028,door_outline))],
+        "front": front,
+        "a1": [(frame, sum((profile(side*.49,.18,[(1.09,1.25),(2.88,.39),(3.02,.41),
+                          (3.04,.62),(2.59,.87),(1.24,1.61),(1.09,1.55)]) for side in (-1,1)),[])),
+               (steel,cylinder(-.57,1.20,1.42,.134,.026)+cylinder(.57,1.20,1.42,.134,.026))],
+        "a2": [(frame,bucket_shell()), (steel,box(0,.14,4.06,2.77,.077,.20)+box(0,1.13,2.80,2.67,.10,.18))],
+        "p1": [(steel, cylinder(0,1.79,1.23,.067,.52))],
+        "p2": [(steel,beam(0,2.08,1.18,1.97,2.77,.14,.13))],
+        "h2": [(steel,beam(0,.91,2.09,.87,2.80,.12,.11))],
+        "h3": [(frame,beam(0,1.01,1.97,2.04,2.77,.23,.20))],
+        "ground": [(frame, [(-.1,0,-.1),(-.1,0,.1),(.1,0,.1),(-.1,0,-.1),(.1,0,.1),(.1,0,-.1)])],
     }
-    colours = [(0.89,.43,.08,1), (.10,.28,.37,1), (.12,.14,.15,1), (.03,.035,.041,1)]
+    for i,x,z in ((1,1.04,1.64),(2,-1.04,1.64),(3,1.04,-1.63),(4,-1.04,-1.63)):
+        sign = 1 if x > 0 else -1
+        rim = x + sign*.276
+        sidewall, lugs = tyre(x,z)
+        bolts = []
+        for bolt in range(8):
+            angle = bolt*math.tau/8
+            bolts.extend(cylinder(rim+sign*.039,z+.246*math.sin(angle),.78+.246*math.cos(angle),.033,.016,6))
+        parts[f"wheel_{i}"] = [(rubber,sidewall),(tread,lugs),(paint,cylinder(x,z,.78,.45,.28)),
+                               (steel,cylinder(rim+sign*.027,z,.78,.162,.05)+bolts)]
+    return parts
+
+
+COLOURS = [(0.76,.36,.056,1),(.16,.31,.43,.39),(.085,.10,.11,1),
+           (.034,.039,.044,1),(.37,.40,.43,1),(.88,.69,.39,1),(.057,.064,.070,1)]
+
+
+def normal(a, b, c):
+    ux, uy, uz = (bv-av for av,bv in zip(a,b))
+    vx, vy, vz = (cv-av for av,cv in zip(a,c))
+    cross = uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx
+    size = math.sqrt(sum(component**2 for component in cross))
+    return tuple(component/size for component in cross) if size else (0,1,0)
+
+
+def loader_glb(parts):
     materials = [{"pbrMetallicRoughness": {"baseColorFactor": rgba, "metallicFactor": 0,
-                                          "roughnessFactor": .87}} for rgba in colours]
+                                          "roughnessFactor": .82}} for rgba in COLOURS]
+    materials[1].update(alphaMode="BLEND", doubleSided=True)
     nodes, meshes, views, accessors = [], [], [], []
     binary = bytearray()
-    for i, name in enumerate(WL19_PARTS):
-        vertices = parts[name]
-        data = b"".join(struct.pack("<3f", *vertex) for vertex in vertices)
-        nodes.append({"name": name, "mesh": i})
-        material = 3 if name.startswith("wheel_") else 1 if name == "door" else 0 if name in ("body", "front") else 2
-        meshes.append({"primitives": [{"attributes": {"POSITION": i}, "material": material}]})
+
+    def accessor(rows, bounds=False):
+        data = b"".join(struct.pack("<3f", *row) for row in rows)
+        attrib = {"bufferView": len(views), "componentType": 5126, "count": len(rows), "type": "VEC3"}
+        if bounds:
+            attrib.update(min=list(map(min, zip(*rows))), max=list(map(max, zip(*rows))))
         views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(data), "target": 34962})
-        accessors.append({"bufferView": i, "componentType": 5126, "count": len(vertices), "type": "VEC3",
-                          "min": list(map(min, zip(*vertices))), "max": list(map(max, zip(*vertices)))})
+        i = len(accessors)
+        accessors.append(attrib)
         binary.extend(data)
+        return i
+
+    for i, name in enumerate(WL19_PARTS):
+        nodes.append({"name": name, "mesh": i})
+        primitives = []
+        for material, vertices in parts[name]:
+            normals = [value for a, b, c in zip(vertices[::3], vertices[1::3], vertices[2::3])
+                       for value in [normal(a,b,c)] * 3]
+            attributes = {"POSITION": accessor(vertices, bounds=True), "NORMAL": accessor(normals)}
+            primitives.append({"attributes": attributes, "material": material})
+        meshes.append({"primitives": primitives})
     doc = {"asset": {"version": "2.0", "generator": "Groundwork starter builder"},
            "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes,
            "materials": materials, "accessors": accessors, "bufferViews": views,
@@ -90,6 +238,28 @@ def loader_glb():
     return (struct.pack("<4sII", b"glTF", 2, 28 + len(json_chunk) + len(binary))
             + struct.pack("<I4s", len(json_chunk), b"JSON") + json_chunk
             + struct.pack("<I4s", len(binary), b"BIN\0") + binary)
+
+
+def loader_thumbnail(parts, target):
+    image = Image.new("RGBA", (512,512), (0,0,0,0))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((41, 340, 479, 427), fill=(46,41,30,52))
+    triangles = []
+    for name, groups in parts.items():
+        if name == "ground":
+            continue
+        for material, vertices in groups:
+            for a,b,c in zip(vertices[::3],vertices[1::3],vertices[2::3]):
+                points = [(256 + 63*(.77*x - .64*z), 359 - 64*(.91*y - .27*x - .33*z))
+                          for x,y,z in (a,b,c)]
+                depth = sum(.64*x + .36*y + .77*z for x,y,z in (a,b,c))
+                nx,ny,nz = normal(a,b,c)
+                bright = min(1,.52+max(0,.18*nx+.50*ny+.27*nz))
+                colour = tuple(round(255*min(1,channel**.63*bright)) for channel in COLOURS[material][:3])
+                triangles.append((depth,points,colour))
+    for _, points, colour in sorted(triangles, key=lambda row: row[0]):
+        draw.polygon(points, fill=(*colour,255))
+    image.resize((256,256), Image.Resampling.LANCZOS).save(target)
 
 
 def build_map():
@@ -120,7 +290,8 @@ def build_map():
                        for x, z in coordinates)
     surface = bytes(2 if abs(x) <= 24 and -8 <= z <= 35 else 1 for x, z in coordinates)
     layers = {key: bytes(points * (4 if filename.endswith("f32") else 1)) for key, filename in terrain.items()}
-    layers.update(baseHeight=heights, runtimeHeight=heights, baseSurface=surface, runtimeSurface=surface)
+    layers.update(baseHeight=heights, runtimeHeight=heights, baseSurface=surface, runtimeSurface=surface,
+                  materialSurface=bytes([9]) * (16 * width * length))
     spawns = [
         {"id": "starter-player", "kind": "player", "label": "Starter Yard", "position": [0,0,17],
          "heading": 0, "startMode": "on-foot", "tags": [], "vehicleSpawnId": "starter-pickup"},
@@ -130,20 +301,44 @@ def build_map():
     ]
     palette = dict(grass="#657c40", dirt="#865c43", gravel="#99958b", asphalt="#404245",
                    sand="#bd9c67", clay="#936749", mud="#5d4b40", rock="#696662")
+    water_system = {
+        "boundaries": None, "boundary": "wall", "clarityM": .55, "foamColor": "#d4e2db",
+        "foamGain": 1, "interactionGain": 1, "rainfallMmPerHour": 0, "roughness": "earth",
+        "sources": [], "turbidityColor": "#62806b", "waveScale": 1,
+    }
     project = {
         **identity, "seed": 417, "template": "flat", "entities": [], "spawns": spawns,
-        "paths": [], "soilPiles": [], "zones": [], "rumourTrails": [], "water": [], "waters": [],
+        "paths": [], "soilPiles": [], "zones": [], "rumourTrails": [], "water": [], "waterV2": water_system,
+        "waters": [{"id": "water-v2-system", "label": "Water V2", "type": "waterV2",
+                    "settings": {key: water_system[key] for key in (
+                        "boundary", "clarityM", "interactionGain", "rainfallMmPerHour", "roughness")},
+                    **{key: water_system[key] for key in (
+                        "foamColor", "foamGain", "sources", "turbidityColor", "waveScale")}}],
+        "editor": {"version": 1, "layers": {"byId": {}, "isolatedLayerId": None},
+                   "physicsPreview": {"colliders": True, "diggableAreas": True, "enabled": False,
+                                      "stoneReleaseZones": True, "vehicleContacts": True}},
         "roads": {"edges": [], "nodes": []}, "railways": {"lines": []},
         "environment": {"environmentVersion": 2, "sunElevationDegrees": 38, "sunAzimuthDegrees": 215,
                         "sunIntensity": 2.7, "fillIntensity": 1.8, "timeOfDayHours": 10,
-                        "skyColor": "#a9bed1", "sunColor": "#fff0d7"},
+                        "skyColor": "#a9bed1", "sunColor": "#fff0d7", "ambientSound": "none",
+                        "ambientVolume": .24, "environmentIntensity": 0, "exposure": 1.2,
+                        "fillGroundColor": "#5a5041", "fillSkyColor": "#dde7ec", "fogColor": "#a9bed1",
+                        "fogDensity": 0, "lightingPreset": "custom", "rainIntensity": 0, "shadowSoftness": 1,
+                        "timePreset": "custom", "toneMapping": "none", "visibilityPreset": "custom",
+                        "weatherPreset": "dry"},
         "terrain": {field: entries[key] for field, key in (
             ("baseHeightEntry", "baseHeight"), ("baseSurfaceEntry", "baseSurface"), ("grassDensityEntry", "baseGrass"),
             ("goldDepthEntry", "goldDepth"), ("goldDepthHighEntry", "goldDepthHigh"),
             ("goldRichnessEntry", "goldRichness"), ("goldThicknessEntry", "goldThickness"),
             ("materialSurfaceEntry", "materialSurface"))},
         "surfacePalette": [{"key": key, "color": colour} for key, colour in palette.items()],
-        "vegetationPreset": "cartoon-grass",
+        "surfaceMaterialGrassPalette": ["#657c40", "#465f38", "#9a874f", "#a46338", "#a77d3e",
+                                        "#a95f2b", "#a67132", "#4b3828", "#674a34"],
+        "surfaceMaterialGrassUnderlayVersion": 2, "surfaceMaterialForestFloorVersion": 2,
+        "mudPlusTrackLayoutVersion": 2, "vegetationPreset": "cartoon-grass",
+        "surfaceDetail": {"cellSizeM": 1, "tileSizeM": 32, "strokes": []},
+        "terrainNoiseDetail": {"cellSizeM": .125, "strokes": []},
+        "terrainTireTracks": {"cellSizeM": .125, "strokes": []},
         "mission": {"enabled": False, "title": name, "description": identity["description"], "stages": [],
                     "completionText": "", "timeLimitSeconds": None},
     }
@@ -176,9 +371,12 @@ def main():
     with TemporaryDirectory() as temp:
         path = Path(temp)
         model = path / "model.glb"
-        model.write_bytes(loader_glb())
+        parts = loader_parts()
+        model.write_bytes(loader_glb(parts))
+        thumbnail = path / 'thumbnail.png'
+        loader_thumbnail(parts, thumbnail)
         archive = path / "starter-loader.gwsvehicle"
-        pack_vehicle(archive, "Starter Loader", model, mod_id="starter-loader")
+        pack_vehicle(archive, "Starter Loader", model, mod_id="starter-loader", thumbnail_path=thumbnail)
         with ZipFile(archive) as source:
             write_archive(STARTERS / archive.name, {name: source.read(name) for name in source.namelist()})
     build_map()

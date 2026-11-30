@@ -21,6 +21,8 @@ namespace GroundworkLauncher {
         public string MapTarget { get; set; }
         public string File { get; set; }
         public bool Enabled { get; set; }
+        public long FileLength { get; set; }
+        public long LastWriteUtcTicks { get; set; }
     }
     public sealed class Settings {
         public string Game { get; set; }
@@ -29,10 +31,11 @@ namespace GroundworkLauncher {
         public int Slot { get; set; }
         public bool Safe { get; set; }
         public List<Mod> Mods { get; set; }
+        public List<Mod> PendingImports { get; set; }
         public Settings() {
             Game = @"C:\Program Files (x86)\Steam\steamapps\common\Groundwork Simulator";
             MapRuntime = ""; Window = "1280x800"; Slot = 10; Safe = true;
-            Mods = new List<Mod>();
+            Mods = new List<Mod>(); PendingImports = new List<Mod>();
         }
     }
     internal sealed class Store {
@@ -89,7 +92,89 @@ namespace GroundworkLauncher {
                 else File.Move(temp, Config);
             } finally { if (File.Exists(temp)) File.Delete(temp); }
         }
-        public Mod Import(string source, string selectedCategory) {
+        public string ModsFolder(Settings settings) {
+            return Path.Combine(Path.GetFullPath(settings.Game), "Mods");
+        }
+        public string EnsureModsFolder(Settings settings) {
+            if (!File.Exists(Path.Combine(settings.Game, "game.exe")))
+                throw new IOException("Choose the Groundwork game folder in Settings.");
+            string folder = ModsFolder(settings);
+            Directory.CreateDirectory(folder);
+            if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("The Mods folder must be inside the configured game folder.");
+            return folder;
+        }
+        static bool GameMod(Mod mod) {
+            return mod.Category == "Vehicles" || mod.Category == "Maps" || !String.IsNullOrEmpty(mod.MapTarget);
+        }
+        static bool SameFile(string left, string right) {
+            return String.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        }
+        static string Key(Mod mod) {
+            return mod.Category + ":" + mod.Id;
+        }
+        static void Stamp(Mod mod, FileInfo info) {
+            mod.FileLength = info.Length;
+            mod.LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks;
+        }
+        static string AutoCategory(string path) {
+            switch (Path.GetExtension(path).ToLowerInvariant()) {
+                case ".gwsvehicle": case ".groundwork-simulator-map": case ".gwsmod": return "All mods";
+                case ".exe": case ".cmd": case ".bat": case ".ps1": case ".dll": return "Scripts / Tools";
+                default: return null;
+            }
+        }
+        public List<string> RefreshLibrary(Settings settings, bool migrate) {
+            string folder = EnsureModsFolder(settings);
+            var issues = new List<string>();
+            var previous = (settings.Mods ?? new List<Mod>()).Where(m => !String.IsNullOrEmpty(m.File)).ToList();
+            var known = previous.GroupBy(m => m.File, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+            var pending = new List<Mod>();
+            var migrations = settings.PendingImports ?? new List<Mod>();
+            if (migrate) migrations = migrations.Concat(previous.Where(
+                m => !SameFile(Path.GetDirectoryName(m.File), folder))).ToList();
+            foreach (var old in migrations.Where(m => File.Exists(m.File)).GroupBy(
+                     m => m.File, StringComparer.OrdinalIgnoreCase).Select(group => group.First())) {
+                try {
+                    var installed = Import(old.File, old.Category, settings, old);
+                    installed.Enabled = old.Enabled && GameMod(installed);
+                    known[installed.File] = installed;
+                } catch (Exception error) {
+                    pending.Add(old);
+                    issues.Add("Could not copy " + old.Name + ": " + error.Message);
+                }
+            }
+            // The existing selection wins if a second file declares the same mod ID.
+            var selected = new Dictionary<string, Mod>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in Directory.GetFiles(folder).OrderByDescending(path => known.ContainsKey(path))
+                     .ThenBy(path => path, StringComparer.OrdinalIgnoreCase)) {
+                Mod old;
+                known.TryGetValue(path, out old);
+                string category = old == null ? AutoCategory(path) : old.Category;
+                if (category == null) continue;
+                try {
+                    var info = new FileInfo(path);
+                    if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("A link cannot be loaded as a mod.");
+                    Mod mod = old != null && old.LastWriteUtcTicks == info.LastWriteTimeUtc.Ticks &&
+                        old.FileLength == info.Length ? old : Inspect(path, category, old);
+                    Stamp(mod, info);
+                    mod.Enabled = old != null && old.Enabled && Key(old) == Key(mod) && GameMod(mod);
+                    if (selected.ContainsKey(Key(mod))) {
+                        issues.Add(Path.GetFileName(path) + ": duplicate ID " + mod.Id + ".");
+                        continue;
+                    }
+                    selected.Add(Key(mod), mod);
+                } catch (Exception error) {
+                    issues.Add(Path.GetFileName(path) + ": " + error.Message);
+                }
+            }
+            settings.Mods = selected.Values.ToList();
+            settings.PendingImports = pending;
+            return issues;
+        }
+        Mod Inspect(string source, string selectedCategory, Mod previous = null) {
             string extension = Path.GetExtension(source).ToLowerInvariant();
             string category = selectedCategory, name = Path.GetFileNameWithoutExtension(source), id = "", target = "";
             if (extension == ".gwsvehicle") {
@@ -121,16 +206,36 @@ namespace GroundworkLauncher {
                 if ((extension == ".exe" || extension == ".cmd" || extension == ".bat" ||
                      extension == ".ps1" || extension == ".dll") && category != "Scripts / Tools")
                     throw new InvalidDataException("Add programs and scripts under Scripts / Tools.");
-                id = Regex.Replace(name.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
-                if (id.Length > 48) id = id.Substring(0, 48).TrimEnd('-');
+                if (previous == null) {
+                    id = Regex.Replace(name.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+                    if (id.Length > 48) id = id.Substring(0, 48).TrimEnd('-');
+                } else {
+                    id = previous.Id;
+                    name = previous.Name;
+                }
             }
             if (!Regex.IsMatch(id, @"^[a-z0-9][a-z0-9_-]{0,63}$") ||
                 name.Length < 1 || name.Length > 120 || name.Any(Char.IsControl))
                 throw new InvalidDataException("The mod needs a valid ID and display name.");
-            string folder = Path.Combine(Home, "Library", category.Replace(" / ", " and "));
-            Directory.CreateDirectory(folder);
+            return new Mod { Id = id, Name = name, File = source, Category = category, MapTarget = target };
+        }
+        public Mod Import(string source, string selectedCategory, Settings settings, Mod previous = null) {
+            string folder = EnsureModsFolder(settings);
+            source = Path.GetFullPath(source);
+            var info = new FileInfo(source);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("A link cannot be imported as a mod.");
             string hash = Hash(source);
-            string destination = Path.Combine(folder, id + "-" + hash.Substring(0, 16) + extension);
+            var mod = Inspect(source, selectedCategory, previous);
+            string extension = Path.GetExtension(source).ToLowerInvariant();
+            string destination = SameFile(Path.GetDirectoryName(source), folder) ? source :
+                Path.Combine(folder, mod.Id + extension);
+            if (File.Exists(destination) && !SameFile(destination, source)) {
+                CheckPackageFile(destination);
+                if (Hash(destination) != hash)
+                    destination = Path.Combine(folder, mod.Id + "-" + hash.Substring(0, 16) + extension);
+            }
+            CheckPackageFile(destination);
             if (!File.Exists(destination)) {
                 string temp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try {
@@ -141,8 +246,14 @@ namespace GroundworkLauncher {
             } else if (Hash(destination) != hash) {
                 throw new IOException("The library copy has changed.");
             }
-            return new Mod { Id = id, Name = name, File = destination, Category = category, MapTarget = target,
-                Enabled = category == "Vehicles" || category == "Maps" || target.Length != 0 };
+            mod.File = destination;
+            mod.Enabled = GameMod(mod);
+            Stamp(mod, new FileInfo(destination));
+            return mod;
+        }
+        static void CheckPackageFile(string path) {
+            if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("A link cannot be used as an installed mod.");
         }
         static bool VersionOne(Dictionary<string, object> manifest, string key) {
             object v;
@@ -351,8 +462,9 @@ namespace GroundworkLauncher {
         string category = "All mods";
         readonly Dictionary<string, Button> navigation = new Dictionary<string, Button>();
         DataGridView grid;
-        Button launch, import, toggle, tool, configure;
-        Label title, subtitle, detailTitle, detailKind, detailBody, detailStatus, footer, session;
+        Button launch, import, toggle, tool, configure, openMods, refreshMods, issuesButton;
+        Label title, subtitle, detailTitle, detailKind, detailBody, detailStatus, footer, session, inventory;
+        List<string> issues = new List<string>();
         PictureBox preview;
         bool busy, refreshing;
         Mod Selected {
@@ -376,6 +488,7 @@ namespace GroundworkLauncher {
             ShowCategory("All mods");
             if (startupMessage != "") footer.Text = startupMessage;
             ResumeLayout(true);
+            Shown += async delegate { await RefreshLibrary(true); };
         }
         static Label TextLabel(string text, float size, Color color, FontStyle weight = FontStyle.Regular) {
             return new Label { Text = text, ForeColor = color,
@@ -436,22 +549,42 @@ namespace GroundworkLauncher {
 
             var content = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1,
                 Padding = new Padding(25, 21, 25, 17), Margin = Padding.Empty };
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 79));
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 106));
             content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             content.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
             frame.Controls.Add(content, 1, 0);
-            var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
+            var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3,
                 Margin = Padding.Empty };
             heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
             heading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             title = TextLabel("", 25, Ink, FontStyle.Bold);
             subtitle = TextLabel("", 10, Fade);
             heading.Controls.Add(title, 0, 0); heading.Controls.Add(subtitle, 0, 1);
             import = Action("Import mods…"); import.Anchor = AnchorStyles.Right | AnchorStyles.Top;
             import.Click += async delegate { await ImportMods(); };
-            heading.Controls.Add(import, 1, 0);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false,
+                Margin = Padding.Empty, FlowDirection = FlowDirection.LeftToRight };
+            openMods = Action("Open Mods");
+            openMods.Click += delegate {
+                try { Process.Start("explorer.exe", "\"" + store.EnsureModsFolder(settings) + "\""); }
+                catch (Exception error) { footer.Text = error.Message; }
+            };
+            refreshMods = Action("Refresh");
+            refreshMods.Click += async delegate { await RefreshLibrary(false); };
+            actions.Controls.AddRange(new Control[] { openMods, refreshMods, import });
+            heading.Controls.Add(actions, 1, 0);
+            inventory = TextLabel("", 10, Green, FontStyle.Bold);
+            inventory.AccessibleName = "Installed mods and status counts";
+            heading.Controls.Add(inventory, 0, 2);
+            heading.SetColumnSpan(inventory, 2);
+            issuesButton = new Button { Text = "Folder issues", AutoSize = true, ForeColor = Gold,
+                FlatStyle = FlatStyle.Flat, Visible = false, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            issuesButton.FlatAppearance.BorderSize = 0;
+            issuesButton.Click += delegate { ShowMessages("Mods folder issues", issues); };
+            heading.Controls.Add(issuesButton, 1, 1);
             content.Controls.Add(heading, 0, 0);
 
             var work = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2,
@@ -601,7 +734,15 @@ namespace GroundworkLauncher {
             session.Text = enabled + unit + (enabled == 1 ? "" : "s") + " enabled" +
                 (maps || enabled == 0 ? "" : "  /  Slot " + settings.Slot);
             launch.Enabled = !busy && (!maps || enabled != 0);
-            toggle.Enabled = tool.Enabled = import.Enabled = configure.Enabled = !busy;
+            int installed = settings.Mods.Count;
+            int active = settings.Mods.Count(m => InGame(m) && m.Enabled);
+            int disabled = settings.Mods.Count(m => InGame(m) && !m.Enabled);
+            inventory.Text = installed + " installed  ·  " + active + " enabled  ·  " + disabled + " disabled  ·  " +
+                (installed - active - disabled) + " on demand or stored";
+            issuesButton.Visible = issues.Count > 0;
+            issuesButton.Text = issues.Count + (issues.Count == 1 ? " folder issue" : " folder issues");
+            toggle.Enabled = tool.Enabled = import.Enabled = configure.Enabled =
+                openMods.Enabled = refreshMods.Enabled = issuesButton.Enabled = !busy;
         }
         void Toggle() {
             var mod = Selected;
@@ -611,6 +752,17 @@ namespace GroundworkLauncher {
                 mod.Enabled = !mod.Enabled; footer.Text = error.Message;
             }
             RefreshRows();
+        }
+        async Task RefreshLibrary(bool migrate) {
+            if (busy) return;
+            busy = true; footer.Text = "Checking the Mods folder…"; ShowDetail();
+            try {
+                issues = await Task.Run(() => store.RefreshLibrary(settings, migrate));
+                store.Save(settings);
+                footer.Text = store.ModsFolder(settings);
+            } catch (Exception error) {
+                footer.Text = "Could not refresh Mods. " + error.Message;
+            } finally { busy = false; RefreshRows(); }
         }
         async Task ImportMods() {
             if (busy) return;
@@ -623,12 +775,13 @@ namespace GroundworkLauncher {
             string target = category;
             busy = true; footer.Text = "Validating and copying packages…"; ShowDetail();
             var previous = settings.Mods.ToList();
+            var pending = settings.PendingImports;
             try {
                 var errors = new List<string>();
                 var entries = await Task.Run(() => {
                     var good = new List<Mod>();
                     foreach (string path in paths) {
-                        try { good.Add(store.Import(path, target)); }
+                        try { good.Add(store.Import(path, target, settings)); }
                         catch (Exception error) { errors.Add(Path.GetFileName(path) + ": " + error.Message); }
                     }
                     return good;
@@ -638,12 +791,17 @@ namespace GroundworkLauncher {
                     if (old != null) { mod.Enabled = old.Enabled; settings.Mods.Remove(old); }
                     settings.Mods.Add(mod);
                 }
-                if (entries.Count != 0) store.Save(settings);
+                if (entries.Count != 0) {
+                    issues = await Task.Run(() => store.RefreshLibrary(settings, false));
+                    store.Save(settings);
+                }
                 footer.Text = entries.Count + " imported" + (errors.Count == 0 ? "." : " · " + errors.Count + " could not be imported.");
                 if (errors.Count != 0) ShowMessages("Import results", errors);
                 if (entries.Count != 0 && target != "All mods" && entries.All(m => m.Category == entries[0].Category))
                     category = entries[0].Category;
-            } catch (Exception error) { settings.Mods = previous; footer.Text = error.Message; }
+            } catch (Exception error) {
+                settings.Mods = previous; settings.PendingImports = pending; footer.Text = error.Message;
+            }
             finally { busy = false; ShowCategory(category); }
         }
         void ShowMessages(string heading, IEnumerable<string> messages) {
@@ -680,6 +838,8 @@ namespace GroundworkLauncher {
             try {
                 if (Process.GetProcesses().Any(p => p.MainWindowTitle == "Groundwork Simulator"))
                     throw new InvalidOperationException("Close Groundwork before starting another session.");
+                if (mods.Any(m => !File.Exists(m.File)))
+                    throw new IOException("An enabled package is missing. Refresh the Mods folder before launching.");
                 string path = await Task.Run(() => maps ? store.PrepareMaps(settings,
                     mods.Where(m => m.Category == "Maps").ToList(), mods.Where(m => !String.IsNullOrEmpty(m.MapTarget)).ToList()) :
                     mods.Count > 0 ? store.PrepareVehicles(settings, mods) : Path.Combine(settings.Game, "game.exe"));
@@ -718,14 +878,18 @@ namespace GroundworkLauncher {
                 var message = TextLabel("", 9, Gold); message.MaximumSize = new Size(600, 0);
                 table.Controls.Add(message, 0, 5); table.SetColumnSpan(message, 3);
                 var apply = Action("Save settings", true); table.Controls.Add(apply, 1, 6);
-                apply.Click += delegate {
+                apply.Click += async delegate {
                     try {
                         if (!File.Exists(Path.Combine(game.Text, "game.exe"))) throw new IOException("Select the Steam folder containing game.exe.");
                         if (map.Text.Length > 0 && !File.Exists(Path.Combine(map.Text, "game.exe")))
                             throw new IOException("Select the compatible map game folder containing game.exe.");
                         var next = new Settings { Game = Path.GetFullPath(game.Text), MapRuntime = map.Text.Trim(),
-                            Slot = (int)slot.Value, Window = (string)size.SelectedItem, Safe = safe.Checked, Mods = settings.Mods };
-                        store.Save(next); settings = next; dialog.Close(); ShowDetail();
+                            Slot = (int)slot.Value, Window = (string)size.SelectedItem, Safe = safe.Checked,
+                            Mods = settings.Mods, PendingImports = settings.PendingImports };
+                        store.EnsureModsFolder(next);
+                        bool changedGame = !String.Equals(store.ModsFolder(settings), store.ModsFolder(next),
+                            StringComparison.OrdinalIgnoreCase);
+                        store.Save(next); settings = next; dialog.Close(); await RefreshLibrary(changedGame);
                     } catch (Exception error) { message.Text = error.Message; }
                 };
                 dialog.AcceptButton = apply; dialog.ShowDialog(this);
