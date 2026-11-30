@@ -1,5 +1,7 @@
 # Mod author guide
 
+[Download and import a starter package for any category](README.md#download-starter-packages).
+
 ## File formats at a glance
 
 | Category | Import format | Required contents |

@@ -18,8 +18,19 @@ A Windows C# launcher for Groundwork Simulator mods. It manages map sessions, sh
 
 The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle node names and order, and supported asset IDs for every category.
 
-## Example packages
+## Download starter packages
 
-Each examples/*.manifest.json can be packaged by copying it into an empty directory as manifest.json, zipping that single file at the archive root, and renaming the archive to .gwsmod. Import the package in the launcher, enable it, then choose Launch map game. Select MAIN MAP v2 · Worksite Mods in New Game.
+| Category | Download | What to try |
+| --- | --- | --- |
+| Vehicles | [Starter Loader](examples/starters/starter-loader.gwsvehicle?raw=1) | Import a small original GLB with all 14 WL-19 parts. |
+| Maps | [Starter Worksite](examples/starters/starter-worksite.groundwork-simulator-map?raw=1) | Import a 128 × 128 m gravel yard with an earth bank, player spawn and stock pickup spawn. |
+| Items | [Starter Wash Table](examples/starters/starter-wash-table.gwsmod?raw=1) | Add the stock wash table to the main map. |
+| Production Facilities | [Starter Trommel](examples/starters/starter-trommel.gwsmod?raw=1) | Add the stock mobile trommel to the main map. |
+| Prefabs | [Starter Site Cabin](examples/starters/starter-site-cabin.gwsmod?raw=1) | Place a stock house prop on the main map. |
+| Scripts / Tools | [Starter Tool](examples/starters/starter-tool.cmd?raw=1) | Save the CMD file, select **Scripts / Tools**, then import it. **Run script** prints a message and waits for a key. |
+
+Import the archives directly with **Import mods**. To inspect one locally, open it with a ZIP utility or give a copy the extension `.zip`. Import the original filename. The three placement packages target `main-map-v2`. Enable them together, choose **Launch map game**, then select **MAIN MAP v2 · Worksite Mods** in **New Game**. The Starter Worksite is a separate map. Runtime prerequisites are listed above.
+
+The vehicle is a low-poly import example. Its driving, animation and fit in the WL-19 runtime require playtesting. The three placement JSON files in [examples](examples/) are editable, and [the example builder](examples/build_starters.py) regenerates the five archives using Python and Pillow.
 
 The repository contains launcher and build source plus authored placement examples. Menu Map Selector is by SetAName. [Map selector downloads and attribution](https://groundworksimulatorwiki.com/mods/)
