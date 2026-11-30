@@ -21,9 +21,20 @@ The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle
 ## Download mods
 
 - [Blackridge Quarry](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/Blackridge_Quarry.groundwork-simulator-map). Map for Groundwork 0.1.4.7.
+
+  <img src="docs/mod-screenshots/blackridge-quarry.webp" alt="Blackridge Quarry map overview showing the benches, haul road and settling pond" width="680">
+
 - [High Fell Quarries v7](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/High_Fell_Quarries_v7.groundwork-simulator-map). Map for Groundwork 0.1.4.7.
+
+  <img src="docs/mod-screenshots/high-fell-quarries-v7.webp" alt="High Fell Quarries v7 map overview showing the reservoir and quarry roads" width="680">
+
 - [Volvo L120H](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/Volvo-L120H.gwsvehicle). Vehicle package for the 0.1.4.8 shared runtime.
+
+  <img src="docs/mod-screenshots/volvo-l120h.jpg" alt="Volvo L120H with its bucket raised beside the haul road in Groundwork Simulator" width="680">
+
 - [UK Aggregate Tipper](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/UK-Aggregate-Tipper.zip). Standalone installer for the supported 0.1.4.8 Steam build. See the README inside the ZIP.
+
+  <img src="docs/mod-screenshots/uk-aggregate-tipper.jpg" alt="UK Aggregate Tipper hitched to a truck with its tipper bed raised in Groundwork Simulator" width="680">
 
 For installation notes and compatibility, see [Groundwork Mods Preview 1](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/tag/mods-preview-1).
 
