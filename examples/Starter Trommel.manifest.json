@@ -1,0 +1,19 @@
+{
+  "format": "groundwork-mod",
+  "version": 1,
+  "name": "Starter Trommel",
+  "mod_id": "starter-trommel",
+  "category": "Production Facilities",
+  "target_map": "main-map-v2",
+  "placements": [
+    {
+      "asset_id": "mobile-trommel",
+      "position": [
+        -208,
+        0,
+        54
+      ],
+      "label": "Worksite Mods mobile trommel"
+    }
+  ]
+}

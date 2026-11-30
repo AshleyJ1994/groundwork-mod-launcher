@@ -1,0 +1,566 @@
+"""Compile the enabled WL-19-compatible packages into one isolated 0.1.4.8 runtime."""
+
+from dataclasses import dataclass
+from hashlib import file_digest
+from struct import iter_unpack, pack, pack_into, unpack_from
+
+from build_volvo_additive_probe import assemble
+from build_volvo_override import STEAM_0148_INDEX_CALLS, aligned, pefile
+
+
+INPUT_SHA256 = "1d9af76cfa431bcac7af652fec4f59ca5d39a5e071b3caaa6dde8a1d7309d28d"
+CATALOGUE = 0x14A0D49C8
+ROW_SIZE = 56
+ROW_COUNT = 40
+STOCK_INDEX = 9
+STOCK_KIND = 15
+OFFER_SLOTS = (28, 24, 17, 12, 8, 7, 5, 4, 3, 2)
+PROFILE = b"groundwork-mods-test"
+
+
+@dataclass(frozen=True)
+class EnabledVehicle:
+    mod_id: str
+    name: str
+    model: bytes
+    thumbnail: bytes | None = None
+
+
+def build(source, target, enabled):
+    mods = sorted(enabled, key=lambda mod: mod.mod_id)
+    if not 1 <= len(mods) <= len(OFFER_SLOTS):
+        raise ValueError(f"Enable between 1 and {len(OFFER_SLOTS)} vehicle packages")
+    if len({mod.mod_id for mod in mods}) != len(mods):
+        raise ValueError("Each enabled package must have a distinct mod ID")
+    if sum(len(mod.model) for mod in mods) > 512 * 1024 * 1024:
+        raise ValueError("The enabled vehicle models exceed 512 MiB in total")
+    if len(PROFILE) != len(b"groundwork-vlv-probe"):
+        raise ValueError("The isolated profile must have the native profile length")
+    with source.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != INPUT_SHA256:
+            raise ValueError("This probe requires the verified 0.1.4.8 live-display build")
+    image = bytearray(source.read_bytes())
+    pe = pefile.PE(data=image, fast_load=True)
+    optional = pe.OPTIONAL_HEADER
+    base = optional.ImageBase
+    tail = pe.sections[-1]
+    flags = next(section for section in pe.sections if section.Name.rstrip(b"\0") == b".cabdata")
+    if tail.Name.rstrip(b"\0") != b".lcdrpm" or tail.PointerToRawData + tail.SizeOfRawData != len(image):
+        raise ValueError("Unexpected private PE layout")
+    if flags.Misc_VirtualSize != 0x18 or flags.SizeOfRawData < 0x20:
+        raise ValueError("No reserved writable byte for the delivery tag")
+    flag = base + flags.VirtualAddress + 0x18
+    pack_into("<I", image, flags.get_field_absolute_offset("Misc_VirtualSize"), 0x19)
+
+    origin = base + tail.VirtualAddress + tail.SizeOfRawData
+    body = bytearray()
+    unwind_directory = optional.DATA_DIRECTORY[3]
+    relocation_directory = optional.DATA_DIRECTORY[5]
+    functions = list(iter_unpack("<III", pe.get_data(unwind_directory.VirtualAddress, unwind_directory.Size)))
+    aliases = []
+
+    def read(address, count):
+        rva = address - base
+        offset = pe.get_offset_from_rva(rva)
+        return bytes(image[offset:offset + count])
+
+    def write(address, data):
+        offset = pe.get_offset_from_rva(address - base)
+        image[offset:offset + len(data)] = data
+
+    def need(address, original):
+        if read(address, len(original)) != original:
+            raise ValueError(f"Unexpected native bytes at {address:#x}")
+
+    def append(data, alignment=1):
+        body.extend(bytes(-len(body) % alignment))
+        address = origin + len(body)
+        body.extend(data)
+        return address
+
+    def stub(source_code, frame_site=None):
+        address = origin + aligned(len(body), 16)
+        code = assemble(source_code, address)
+        append(code, 16)
+        if frame_site is not None:
+            parents = [entry for entry in functions if entry[0] <= frame_site - base < entry[1]]
+            if len(parents) != 1:
+                raise ValueError(f"Expected one native frame at {frame_site:#x}")
+            aliases.append((address, len(code), parents[0]))
+        return address
+
+    def jump(address, original, target):
+        need(address, original)
+        replacement = b"\xe9" + pack("<i", target - address - 5)
+        write(address, replacement.ljust(len(original), b"\x90"))
+
+    def rip_ref(site, register_bytes, old_target, new_target):
+        need(site, register_bytes + pack("<i", old_target - site - 7))
+        write(site + 3, pack("<i", new_target - site - 7))
+
+    def immediate(address, old, new, fmt="<i"):
+        need(address, pack(fmt, old))
+        write(address, pack(fmt, new))
+
+    def stub_with_refs(code, refs, frame_site=None):
+        markers = {name: (0xb89392132943ca01 + i).to_bytes(8, "little")
+                   for i, name in enumerate(refs)}
+        trailer = "\n".join(
+            f"{name}:\n.byte {','.join(map(str, marker))}"
+            for name, marker in markers.items()
+        )
+        address = stub(code + "\n" + trailer, frame_site)
+        start = address - origin
+        end = len(body)
+        for name, target in refs.items():
+            marker = body.index(markers[name], start, end)
+            uses = 0
+            for pos in range(start, end - 6):
+                # Only LEA with RIP-relative addressing can reference these labels.
+                if body[pos] >> 4 != 4 or body[pos + 1] != 0x8d or body[pos + 2] & 0xc7 != 5:
+                    continue
+                if pos + 7 + unpack_from("<i", body, pos + 3)[0] == marker:
+                    pack_into("<i", body, pos + 3, target - origin - pos - 7)
+                    uses += 1
+            if uses != 1:
+                raise ValueError(f"Expected one relocation for {name}, found {uses}")
+        return address
+
+    def literal(label, value):
+        return f"{label}:\n.byte {','.join(map(str, value))}"
+
+    def compare(pointer, value, mismatch, offset=0):
+        checks = []
+        for position in range(0, len(value), 4):
+            part = value[position:position + 4]
+            at = offset + position
+            if len(part) == 4:
+                checks.append(f"cmp dword ptr [{pointer}+{at}], {int.from_bytes(part, 'little')}")
+                checks.append(f"jne {mismatch}")
+            else:
+                for i, byte in enumerate(part):
+                    checks.append(f"cmp byte ptr [{pointer}+{at+i}], {byte}")
+                    checks.append(f"jne {mismatch}")
+        return "\n".join(checks)
+
+    entries = list(zip(OFFER_SLOTS, mods))
+    offer_mask = sum(1 << kind for kind, _ in entries)
+    thumbnails = []
+    for index, (kind, mod) in enumerate(entries):
+        artwork = mod.thumbnail
+        if artwork is None:
+            continue
+        if not artwork.startswith(b"\x89PNG\r\n\x1a\n") or not 24 < len(artwork) <= 2_000_000:
+            raise ValueError(f"Invalid PNG dealer thumbnail for {mod.mod_id}")
+        image_slug = f"gwm{index:02d}".encode("ascii")
+        thumbnails.append((index, kind, image_slug, artwork))
+    profile = append(PROFILE)
+    stock = read(CATALOGUE, ROW_SIZE * ROW_COUNT)
+    row = stock[STOCK_INDEX * ROW_SIZE:(STOCK_INDEX + 1) * ROW_SIZE]
+    if row[52:54] != bytes([0, STOCK_KIND]):
+        raise ValueError("Unexpected WL-19 catalogue record")
+    offers = bytearray()
+    for kind, mod in entries:
+        desc = f"{mod.name} · Articulated wheel loader".encode("utf-8")
+        offer = bytearray(row)
+        pack_into("<QQ", offer, 16, append(desc), len(desc))
+        offer[53] = kind
+        offers.extend(offer)
+    # The late texture binding pass scans two catalogue rows per iteration.
+    # Keep its second comparison in bounds when the final row is unpaired.
+    padding = bytes(52) + b"\xff\xff" + bytes(2) if len(mods) % 2 else b""
+    catalogue = append(stock + offers + padding, 8)
+    for site, register, index in (
+        (0x144C16AD3, b"\x48\x8d\x15", 0),
+        (0x144C16AF4, b"\x48\x8d\x15", 35),
+        (0x144C16B2E, b"\x48\x8d\x15", 0),
+    ):
+        offset = index * ROW_SIZE
+        rip_ref(site, register, CATALOGUE + offset, catalogue + offset)
+    count = ROW_COUNT + len(mods)
+    immediate(0x144C16B5B, -(ROW_COUNT + 1) * ROW_SIZE, -(count + 1) * ROW_SIZE)
+    immediate(0x144C16BAB, -(ROW_COUNT + 1) * ROW_SIZE, -(count + 1) * ROW_SIZE)
+    immediate(0x144C16C14, ROW_COUNT * ROW_SIZE, count * ROW_SIZE)
+    for site in (0x144C16B8A, 0x144C3264A):
+        immediate(site, 0x108211B0, 0x108211B0 & ~offer_mask)
+
+    lookup = 0x144C3EE98
+    checks = []
+    refs = {}
+    for index, (kind, _) in enumerate(entries):
+        refs[f"row_{index}"] = catalogue + (ROW_COUNT + index) * ROW_SIZE
+        checks.append(f"""
+            cmp dl, {kind}
+            jne row_next_{index}
+            lea rax, [rip + row_{index}]
+            ret
+        row_next_{index}:
+        """)
+    jump(lookup, bytes.fromhex("80fa1f730f"), stub_with_refs("".join(checks) + """
+        cmp dl, 0x1f
+        jae 0x144c3eeac
+        jmp 0x144c3ee9d
+    """, refs))
+
+    # The showroom uses the catalogue row to address its preview vector.
+    # Extend the vector and keep the additional offer IDs distinct in the
+    # image asset names. Offers without artwork retain the stock fallback.
+    if thumbnails:
+        for site, old, new, fmt in (
+            (0x143B54A07, ROW_COUNT, count, "<b"),
+            (0x143B54A2E, ROW_COUNT - 1, count - 1, "<b"),
+            (0x143B54A43, ROW_COUNT, count, "<i"),
+            (0x143B54A4A, -ROW_COUNT, -count, "<b"),
+            (0x143B54A5F, ROW_COUNT * 24, count * 24, "<i"),
+            (0x143B54A6A, ROW_COUNT * 24 + 8, count * 24 + 8, "<i"),
+            (0x143B54B10, ROW_COUNT, count, "<i"),
+            (0x143B54B76, ROW_COUNT - 1, count - 1, "<b"),
+            (0x143B54B83, ROW_COUNT - 1, count - 1, "<b"),
+            (0x143B54B9A, ROW_COUNT - 2, count - 2, "<b"),
+            (0x143B54BF4, -(ROW_COUNT - 1), -(count - 1), "<b"),
+            (0x143B54C22, ROW_COUNT - 1, count - 1, "<i"),
+            (0x143B54CD7, ROW_COUNT, count, "<b"),
+            (0x143B54CD9, ROW_COUNT, count, "<i"),
+        ):
+            immediate(site, old, new, fmt)
+        rip_ref(0x143B54CFD, b"\x4c\x8d\x35", CATALOGUE + 53, catalogue + 53)
+        immediate(0x143B54D8F, 0x108211B0, 0x108211B0 & ~offer_mask)
+
+        rip_ref(0x143B54F88, b"\x4c\x8d\x3d", CATALOGUE, catalogue)
+        pair_end = 0x6D + ((count + 1) // 2) * (2 * ROW_SIZE)
+        for site in (0x143B55396, 0x143B553D2):
+            immediate(site, 0x92D, pair_end)
+
+        names, slugs = [], []
+        for index, kind, image_slug, _ in thumbnails:
+            names.append(f"""
+                cmp dl, {kind}
+                jne slug_next_{index}
+                lea rax, [rip + image_slug_{index}]
+                mov edx, {len(image_slug)}
+                ret
+            slug_next_{index}:
+            """)
+            slugs.append(literal(f"image_slug_{index}", image_slug))
+        jump(0x144C3EBE0, bytes.fromhex("89d0ba0a000000"), stub(f"""
+            test cl, cl
+            jne stock
+            {"".join(names)}
+        stock:
+            mov eax, edx
+            mov edx, 0xa
+            jmp 0x144c3ebe7
+            {"\n".join(slugs)}
+        """))
+
+    preview_rows = []
+    for index, kind, _, _ in thumbnails:
+        preview_rows.append(f"""
+            cmp ebx, {kind}
+            jne preview_next_{index}
+            mov eax, {ROW_COUNT + index}
+            jmp 0x144c16d6c
+        preview_next_{index}:
+        """)
+    card = 0x144C16C88
+    jump(card, bytes.fromhex("4883ff150f8716010000"), stub(f"""
+        mov eax, {offer_mask}
+        bt eax, ebx
+        jnc stock
+        test edi, edi
+        jne stock
+        {"".join(preview_rows)}
+        mov eax, {STOCK_INDEX}
+        jmp 0x144c16d6c
+    stock:
+        cmp rdi, 0x15
+        ja 0x144c16da8
+        jmp 0x144c16c92
+    """, card))
+
+    label = 0x147874690
+    names, literals = [], []
+    for index, (kind, mod) in enumerate(entries):
+        name = mod.name.encode("utf-8")
+        names.append(f"""
+            cmp cl, {kind}
+            jne name_next_{index}
+            lea rax, [rip + name_{index}]
+            mov edx, {len(name)}
+            ret
+        name_next_{index}:
+        """)
+        literals.append(literal(f"name_{index}", name))
+    jump(label, bytes.fromhex("0fb6c1c1e003"), stub("".join(names) + """
+        movzx eax, cl
+        shl eax, 3
+        jmp 0x147874696
+    """ + "\n".join(literals)))
+
+    # The UI clears a pending delivery when its expected spawn ID appears
+    # in the fleet. Both native formatters use the same fleet index and
+    # format string, so supply the mod slug to the UI formatter as well.
+    pending = 0x144B89A4B
+    tags, literals = [], []
+    for index, (kind, mod) in enumerate(entries):
+        slug = mod.mod_id.encode("ascii")
+        tags.append(f"""
+            cmp r9b, {kind}
+            jne pending_next_{index}
+            lea rax, [rip + pending_tag_{index}]
+            mov edx, {len(slug)}
+            jmp store
+        pending_next_{index}:
+        """)
+        literals.append(literal(f"pending_tag_{index}", slug))
+    jump(pending, bytes.fromhex("48894424284889542430"), stub("".join(tags) + """
+    store:
+        mov qword ptr [rsp + 0x28], rax
+        mov qword ptr [rsp + 0x30], rdx
+        jmp 0x144b89a55
+    """ + "\n".join(literals), pending))
+
+    deliver = 0x147507798
+    active_tests = "\n".join(f"cmp bl, {kind}\nje registered" for kind, _ in entries)
+    jump(deliver, bytes.fromhex("8a98c8110000"), stub_with_refs(f"""
+        mov bl, byte ptr [rax + 0x11c8]
+        lea r11, [rip + delivery_tag]
+        mov byte ptr [r11], 0
+        {active_tests}
+        jmp stock
+    registered:
+        mov byte ptr [r11], bl
+        mov bl, {STOCK_KIND}
+    stock:
+        jmp 0x14750779e
+    """, {"delivery_tag": flag}, deliver))
+
+    constructor = 0x147331640
+    tags, literals = [], []
+    for index, (kind, mod) in enumerate(entries):
+        slug = mod.mod_id.encode("ascii")
+        tags.append(f"""
+            cmp edx, {kind}
+            jne tag_next_{index}
+            lea rcx, [rip + tag_{index}]
+            mov eax, {len(slug)}
+            jmp store
+        tag_next_{index}:
+        """)
+        literals.append(literal(f"tag_{index}", slug))
+    jump(constructor, bytes.fromhex("48898d0808000048898510080000"), stub_with_refs("""
+        lea r11, [rip + delivery_tag]
+        movzx edx, byte ptr [r11]
+        mov byte ptr [r11], 0
+    """ + "".join(tags) + """
+    store:
+        mov qword ptr [rbp + 0x808], rcx
+        mov qword ptr [rbp + 0x810], rax
+        jmp 0x14733164e
+    """ + "\n".join(literals), {"delivery_tag": flag}, constructor))
+
+    model_keys = [f"models/m{index:04d}.glb".encode("ascii") for index in range(len(mods))]
+    prefix = b"runtime-spawn-"
+    matches, literals = [], []
+    for index, (_, mod) in enumerate(entries):
+        suffix = b"-" + mod.mod_id.encode("ascii")
+        following = f"model_next_{index}"
+        matches.append(f"""
+            cmp rax, {len(prefix) + 1 + len(suffix)}
+            jb {following}
+            cmp rax, {len(prefix) + 20 + len(suffix)}
+            ja {following}
+            lea r11, [r10 + rax - {len(suffix)}]
+            {compare("r11", suffix, following)}
+            lea r9, [r10 + {len(prefix)}]
+        digit_{index}:
+            cmp byte ptr [r9], 48
+            jb {following}
+            cmp byte ptr [r9], 57
+            ja {following}
+            inc r9
+            cmp r9, r11
+            jb digit_{index}
+            jmp model_{index}
+        {following}:
+        """)
+        literals.append(f"""
+        model_{index}:
+            lea rax, [rip + key_{index}]
+            mov qword ptr [rcx], rax
+            mov qword ptr [rcx + 8], {len(model_keys[index])}
+            mov dword ptr [rcx + 16], 0x3f800000
+            ret
+        {literal(f"key_{index}", model_keys[index])}
+        """)
+    resolver = 0x144A82DB0
+    previous = read(resolver, 8)
+    if previous[:1] != b"\xe9" or previous[5:] != b"\x90" * 3:
+        raise ValueError("Expected the per-machine model selector")
+    stock_resolver = resolver + 5 + unpack_from("<i", previous, 1)[0] + 0x400
+    need(stock_resolver, bytes.fromhex("4157415641554154"))
+    jump(resolver, previous, stub(f"""
+        cmp r8, qword ptr [rdx + 0x2e50]
+        jae stock
+        imul r9, r8, 0x620
+        add r9, qword ptr [rdx + 0x2e48]
+        cmp byte ptr [r9 + 0x616], {STOCK_KIND}
+        jne stock
+        mov rax, qword ptr [r9 + 0x10]
+        cmp rax, {len(prefix) + 3}
+        jb stock
+        mov r10, qword ptr [r9 + 8]
+        test r10, r10
+        jz stock
+        {compare("r10", prefix, "stock")}
+        {"".join(matches)}
+    stock:
+        jmp {stock_resolver}
+        {"".join(literals)}
+    """))
+
+    for site in (0x144DAA2B5, 0x144DAA2CC):
+        old = read(site, 7)
+        if old[:3] != b"\x48\x8d\x15":
+            raise ValueError("Unexpected project profile reference")
+        old_profile = site + 7 + unpack_from("<i", old, 3)[0]
+        need(old_profile, b"groundwork-vlv-probe")
+        rip_ref(site, old[:3], old_profile, profile)
+
+    def call_target(site):
+        instruction = read(site, 5)
+        if instruction[:1] != b"\xe8":
+            raise ValueError(f"Expected an asset call at {site:#x}")
+        return site + 5 + unpack_from("<i", instruction, 1)[0]
+
+    def replace_call(site, target):
+        call_target(site)
+        write(site, b"\xe8" + pack("<i", target - site - 5))
+
+    old_index, = {call_target(base + site) for site in STEAM_0148_INDEX_CALLS}
+    assets = [(key, b"models/wl-19.glb", mod.model)
+              for key, (_, mod) in zip(model_keys, entries, strict=True)]
+    assets.extend((b"ui/store-cards/" + slug + b".png",
+                   b"ui/store-cards/wl-19.png", image)
+                  for _, _, slug, image in thumbnails)
+    dispatch, stock_keys = [], []
+    for index, (key, stock_key, _) in enumerate(assets):
+        if len(key) != len(stock_key):
+            raise ValueError("Shared asset alias changed the native key length")
+        label = f"stock_key_{index}"
+        dispatch.append(f"""
+            cmp r8, {len(key)}
+            jne index_next_{index}
+            {compare("rdx", key, f"index_next_{index}")}
+            lea rdx, [rip + {label}]
+            jmp {old_index}
+        index_next_{index}:
+        """)
+        stock_keys.append(literal(label, stock_key))
+    index_stub = stub("".join(dispatch) + f"""
+        jmp {old_index}
+        {"\n".join(stock_keys)}
+    """)
+    for site in STEAM_0148_INDEX_CALLS:
+        replace_call(base + site, index_stub)
+
+    decoder = 0x143143BA2
+    original_decoder = call_target(decoder)
+    pe.parse_data_directories(directories=[1])
+    imports = {entry.name.decode("ascii"): entry.address for dll in pe.DIRECTORY_ENTRY_IMPORT
+               for entry in dll.imports if entry.name}
+    loaders = []
+    decoder_refs = {name: imports[name] for name in ("GetProcessHeap", "HeapAlloc")}
+    for index, (key, _, payload) in enumerate(assets):
+        label = f"payload_{index}"
+        decoder_refs[label] = append(payload, 16)
+        loaders.append(f"""
+            cmp r9, {len(key)}
+            jne decode_next_{index}
+            {compare("r8", key, f"decode_next_{index}")}
+            lea r10, [rip + {label}]
+            mov r11d, {len(payload)}
+            jmp materialise
+        decode_next_{index}:
+        """)
+    begin = stub_with_refs("".join(loaders) + f"""
+        jmp {original_decoder}
+    materialise:
+        sub rsp, 0x68
+        mov [rsp + 0x28], rcx
+        mov [rsp + 0x30], rdx
+        mov [rsp + 0x38], r8
+        mov [rsp + 0x40], r9
+        mov [rsp + 0x48], r10
+        mov [rsp + 0x50], r11
+        lea rax, [rip + GetProcessHeap]
+        call qword ptr [rax]
+        mov rcx, rax
+        xor edx, edx
+        mov r8, [rsp + 0x50]
+        lea rax, [rip + HeapAlloc]
+        call qword ptr [rax]
+        test rax, rax
+        jz failed
+        mov [rsp + 0x58], rax
+        mov rcx, rax
+        mov rdx, [rsp + 0x48]
+        mov r8, [rsp + 0x50]
+        call 0x1493f7900
+        mov rax, [rsp + 0x28]
+        mov rdx, [rsp + 0x58]
+        mov rcx, [rsp + 0x50]
+        mov [rax], rcx
+        mov [rax + 8], rdx
+        mov [rax + 16], rcx
+        add rsp, 0x68
+        ret
+    failed:
+        mov rcx, [rsp + 0x28]
+        mov rdx, [rsp + 0x30]
+        mov r8, [rsp + 0x38]
+        mov r9, [rsp + 0x40]
+        add rsp, 0x68
+        jmp {original_decoder}
+    """, decoder_refs)
+    stack = body.index(bytes.fromhex("4883ec68"), begin - origin)
+    unwind = append(bytes.fromhex("0104010004c20000"), 4)
+    functions.append((origin + stack - base, unwind - base, unwind - base))
+    replace_call(decoder, begin)
+
+    for address, length, parent in aliases:
+        unwind = append(b"\x21\0\0\0" + pack("<III", *parent), 4)
+        functions.append((address - base, address + length - base, unwind - base))
+    functions.sort()
+    unwind_data = b"".join(pack("<III", *entry) for entry in functions)
+    unwind_table = append(unwind_data, 4)
+
+    original_relocations = pe.get_data(relocation_directory.VirtualAddress, relocation_directory.Size)
+    pages = {}
+    for index in range(ROW_COUNT + len(mods)):
+        for offset in (0, 16):
+            rva = catalogue - base + index * ROW_SIZE + offset
+            page = rva & ~0xFFF
+            pages.setdefault(page, []).append(0xA000 | (rva - page))
+    appended_relocations = bytearray()
+    for page, entries in sorted(pages.items()):
+        if len(entries) % 2:
+            entries.append(0)
+        block = pack(f"<{len(entries)}H", *entries)
+        appended_relocations += pack("<II", page, 8 + len(block)) + block
+    relocation_data = original_relocations + appended_relocations
+    reloc_table = append(relocation_data, 4)
+
+    used_size = tail.SizeOfRawData + len(body)
+    raw_size = aligned(used_size, optional.FileAlignment)
+    pack_into("<I", image, tail.get_field_absolute_offset("Misc_VirtualSize"), used_size)
+    pack_into("<I", image, tail.get_field_absolute_offset("SizeOfRawData"), raw_size)
+    pack_into("<I", image, optional.get_field_absolute_offset("SizeOfImage"),
+              aligned(tail.VirtualAddress + used_size, optional.SectionAlignment))
+    pack_into("<I", image, optional.get_field_absolute_offset("SizeOfCode"),
+              optional.SizeOfCode + raw_size - tail.SizeOfRawData)
+    pack_into("<II", image, unwind_directory.get_file_offset(), unwind_table - base, len(unwind_data))
+    pack_into("<II", image, relocation_directory.get_file_offset(), reloc_table - base, len(relocation_data))
+    image.extend(body.ljust(raw_size - tail.SizeOfRawData, b"\0"))
+    with target.open("xb") as stream:
+        stream.write(image)

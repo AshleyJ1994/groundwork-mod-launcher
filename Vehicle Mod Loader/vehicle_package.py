@@ -1,0 +1,400 @@
+"""Read and write Groundwork vehicle packages without extracting ZIP entries.
+
+The WL-19 runtime uses this exact baked, flat node order: wheel_4, door,
+wheel_2, front, a2, p2, p1, a1, h2, h3, wheel_1, body, ground, wheel_3.
+Each node needs its own mesh and must be a root in the default GLB scene.
+Both runtime profiles use the same model layout.
+"""
+
+from dataclasses import dataclass
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+import stat
+import struct
+import wave
+import zipfile
+import zlib
+
+
+FORMAT = "groundwork-vehicle"
+VERSION = 1
+EXTENSION = ".gwsvehicle"
+MANIFEST_PATH = "manifest.json"
+MODEL_PATH = "model.glb"
+RUNTIMES = frozenset(("wl19", "volvo-full-dash"))
+WL19_PARTS = ("wheel_4", "door", "wheel_2", "front", "a2", "p2", "p1", "a1", "h2", "h3",
+              "wheel_1", "body", "ground", "wheel_3")
+# Authored filenames and runtime slots in build_volvo_override.LOADER_AUDIO.
+AUDIO_TARGETS = {
+    "Engine_low_exterior.wav": "idle.wav",
+    "Engine_load_exterior.wav": "drive.wav",
+    "Engine_accel_exterior.wav": "acceleration.wav",
+    "Engine_start_exterior.wav": "start.wav",
+    "Bucket_entry.wav": "bucket-impact.wav",
+    "Bucket_scrape_1.wav": "scrape-1.wav",
+    "Bucket_scrape_2.wav": "scrape-2.wav",
+    "Bucket_scrape_3.wav": "scrape-3.wav",
+    "Bucket_empty_travel.wav": "empty-bed.wav",
+    "Bucket_loaded_travel.wav": "loaded-bed.wav",
+    "Hydraulic_pressure.wav": "hydraulic.wav",
+    "Hydraulic_lift.wav": "boom-raise.wav",
+    "Hydraulic_relief.wav": "cylinder-relief.wav",
+}
+MAX_MANIFEST = 16 * 1024
+MAX_MODEL = 128 * 1024 * 1024
+MAX_MODEL_JSON = 8 * 1024 * 1024
+MAX_AUDIO = 8 * 1024 * 1024
+MAX_TOTAL_AUDIO = 32 * 1024 * 1024
+MAX_ZIP = MAX_MODEL + MAX_TOTAL_AUDIO + 1024 * 1024
+MAX_DIRECTORY = 64 * 1024
+MEMBER_LIMITS = {MANIFEST_PATH: MAX_MANIFEST, MODEL_PATH: MAX_MODEL}
+MEMBER_LIMITS.update({f"audio/{name}": MAX_AUDIO for name in AUDIO_TARGETS})
+_WINDOWS_DEVICES = frozenset(("con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
+                             *(f"lpt{i}" for i in range(1, 10))))
+_COMPONENT_BYTES = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
+_COMPONENT_COUNTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+_INDEX_STRUCTS = {5121: struct.Struct("<B"), 5123: struct.Struct("<H"), 5125: struct.Struct("<I")}
+_ZIP_END = struct.Struct("<4s4H2IH")
+
+
+@dataclass(frozen=True)
+class VehiclePackage:
+    name: str
+    mod_id: str
+    runtime: str
+    model: bytes
+    audio: dict[str, bytes]
+
+
+def _package_path(path):
+    path = Path(path)
+    if path.suffix.casefold() != EXTENSION:
+        raise ValueError(f"Vehicle package must end in {EXTENSION}")
+    return path
+
+
+def _metadata(name, mod_id, runtime):
+    if not isinstance(name, str) or not 1 <= len(name) <= 80 or name != name.strip() or not name.isprintable():
+        raise ValueError("Vehicle name must contain 1 to 80 printable characters")
+    if (not isinstance(mod_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", mod_id)
+            or mod_id in _WINDOWS_DEVICES):
+        raise ValueError("Vehicle ID must use 1 to 64 lower-case letters, digits, hyphens or underscores")
+    if not isinstance(runtime, str) or runtime not in RUNTIMES:
+        raise ValueError("Unsupported vehicle runtime")
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def _invalid_number(value):
+    raise ValueError(f"Invalid JSON number {value}")
+
+
+def _json(data):
+    try:
+        return json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_number)
+    except (UnicodeError, RecursionError) as error:
+        raise ValueError("Invalid package JSON") from error
+
+
+def _integer(value, minimum=0):
+    if type(value) is not int or value < minimum:
+        raise ValueError("Invalid GLB integer or bound")
+    return value
+
+
+def _at(items, index):
+    index = _integer(index)
+    if index >= len(items):
+        raise ValueError("GLB reference is outside its table")
+    return items[index]
+
+
+def _model_layout(data):
+    if not 32 <= len(data) <= MAX_MODEL or struct.unpack_from("<4sII", data) != (b"glTF", 2, len(data)):
+        raise ValueError("Expected a bounded binary glTF 2.0 model")
+    json_size, kind = struct.unpack_from("<I4s", data, 12)
+    binary_at = 20 + json_size
+    if kind != b"JSON" or not 0 < json_size <= MAX_MODEL_JSON or json_size % 4 or binary_at+8 > len(data):
+        raise ValueError("Invalid GLB JSON chunk")
+    binary_size, kind = struct.unpack_from("<I4s", data, binary_at)
+    if kind != b"BIN\0" or binary_size % 4 or binary_at+8+binary_size != len(data):
+        raise ValueError("Invalid GLB binary chunk")
+    document = _json(data[20:binary_at])
+    if not isinstance(document, dict):
+        raise ValueError("Invalid GLB document")
+    try:
+        _model_parts(document, memoryview(data)[binary_at+8:])
+    except (KeyError, TypeError, IndexError, AttributeError) as error:
+        raise ValueError("Malformed WL-19 model layout") from error
+
+
+def _model_parts(document, binary):
+    nodes = document["nodes"]
+    meshes = document["meshes"]
+    if document["asset"]["version"] != "2.0" or tuple(node["name"] for node in nodes) != WL19_PARTS:
+        raise ValueError("Model must use the exact 14-part WL-19 order documented by vehicle_package.py")
+    scene = _at(document["scenes"], document.get("scene", 0))
+    if scene["nodes"] != list(range(len(WL19_PARTS))) or any(node.get("children") for node in nodes):
+        raise ValueError("WL-19 parts must be flat roots in the default GLB scene")
+    if len(meshes) != len(WL19_PARTS) or {_integer(node["mesh"]) for node in nodes} != set(range(len(meshes))):
+        raise ValueError("WL-19 parts must each have their own mesh")
+    buffers = document["buffers"]
+    if len(buffers) != 1 or "uri" in buffers[0]:
+        raise ValueError("The model must embed its sole binary buffer")
+    buffer_size = _integer(buffers[0]["byteLength"], 1)
+    if not 0 <= len(binary)-buffer_size <= 3:
+        raise ValueError("GLB buffer length does not match the binary chunk")
+
+    views = document["bufferViews"]
+    for view in views:
+        offset = _integer(view.get("byteOffset", 0))
+        length = _integer(view["byteLength"], 1)
+        if _integer(view["buffer"]) != 0 or offset+length > buffer_size:
+            raise ValueError("GLB buffer view is outside the embedded buffer")
+    for image in document.get("images", []):
+        if "uri" in image or image.get("mimeType") not in {"image/png", "image/jpeg", "image/ktx2", "image/webp"}:
+            raise ValueError("Vehicle textures must be embedded PNG, JPEG, KTX2 or WebP images")
+        _at(views, image["bufferView"])
+
+    accessors = document["accessors"]
+    for accessor in accessors:
+        if "sparse" in accessor:
+            raise ValueError("Sparse accessors are outside the native WL-19 model layout")
+        view = _at(views, accessor["bufferView"])
+        component_size = _COMPONENT_BYTES[accessor["componentType"]]
+        element_size = component_size*_COMPONENT_COUNTS[accessor["type"]]
+        stride = _integer(view.get("byteStride", element_size), element_size)
+        offset = _integer(accessor.get("byteOffset", 0))
+        count = _integer(accessor["count"], 1)
+        if offset+(count-1)*stride+element_size > view["byteLength"]:
+            raise ValueError("GLB accessor is outside its buffer view")
+    for mesh in meshes:
+        if not mesh["primitives"]:
+            raise ValueError("WL-19 part has no mesh primitives")
+        for primitive in mesh["primitives"]:
+            attributes = primitive["attributes"]
+            position = _at(accessors, attributes["POSITION"])
+            if position["type"] != "VEC3" or position["componentType"] != 5126:
+                raise ValueError("Expected a floating-point position vector in each WL-19 part")
+            if primitive.get("mode", 4) != 4:
+                raise ValueError("WL-19 meshes must use triangle primitives")
+            for accessor in attributes.values():
+                if _at(accessors, accessor)["count"] != position["count"]:
+                    raise ValueError("GLB vertex attribute counts differ")
+            if "indices" in primitive:
+                indices = _at(accessors, primitive["indices"])
+                if indices["type"] != "SCALAR" or indices["componentType"] not in _INDEX_STRUCTS:
+                    raise ValueError("Expected an unsigned index accessor in the WL-19 model")
+                view = views[indices["bufferView"]]
+                if "byteStride" in view or indices["count"] % 3:
+                    raise ValueError("GLB triangle indices must be contiguous triples")
+                item = _INDEX_STRUCTS[indices["componentType"]]
+                start = view.get("byteOffset", 0)+indices.get("byteOffset", 0)
+                end = start+indices["count"]*item.size
+                if any(index >= position["count"] for (index,) in item.iter_unpack(binary[start:end])):
+                    raise ValueError("GLB triangle index is outside its vertices")
+            elif position["count"] % 3:
+                raise ValueError("Unindexed triangles must have complete vertex triples")
+
+
+def _wave_clip(data, name):
+    if not 44 <= len(data) <= MAX_AUDIO or struct.unpack_from("<4sI4s", data) != (b"RIFF", len(data)-8, b"WAVE"):
+        raise ValueError(f"Invalid WAV header for {name}")
+    try:
+        with wave.open(BytesIO(data), "rb") as clip:
+            if (clip.getnchannels(), clip.getsampwidth(), clip.getframerate(), clip.getcomptype()) != (1, 2, 48000, "NONE"):
+                raise ValueError(f"Expected mono PCM16 audio at 48 kHz for {name}")
+            frames = clip.getnframes()
+            if frames == 0 or frames > len(data)//2 or len(clip.readframes(frames)) != frames*2:
+                raise ValueError(f"Empty or truncated audio clip {name}")
+    except (wave.Error, EOFError, struct.error) as error:
+        raise ValueError(f"Invalid WAV audio for {name}") from error
+
+
+def _bounded_file(path, limit):
+    with Path(path).open("rb") as stream:
+        data = stream.read(limit+1)
+    if not data or len(data) > limit:
+        raise ValueError(f"File is empty or too large: {path}")
+    return data
+
+
+def _audio_sources(directory):
+    if directory is None:
+        return {}
+    available = {}
+    source_names = {name.casefold():name for name in AUDIO_TARGETS}
+    for entry in Path(directory).iterdir():
+        canonical = source_names.get(entry.name.casefold())
+        if canonical is None:
+            continue
+        if canonical in available:
+            raise ValueError(f"Case-insensitive audio filename collision for {canonical}")
+        if entry.is_symlink() or not entry.is_file():
+            raise ValueError(f"Audio source is not a regular file: {entry}")
+        available[canonical] = entry
+    clips = {}
+    total = 0
+    for name, entry in sorted(available.items()):
+        data = _bounded_file(entry, MAX_AUDIO)
+        total += len(data)
+        if total > MAX_TOTAL_AUDIO:
+            raise ValueError("Total audio exceeds the package limit")
+        _wave_clip(data, name)
+        clips[name] = data
+    return clips
+
+
+def _entry(path, data):
+    return {"path": path, "size": len(data), "sha256": sha256(data).hexdigest()}
+
+
+def pack_vehicle(output_path, name, model_path, *, mod_id, runtime="wl19", audio_dir=None):
+    """Validate and create a new .gwsvehicle archive. Existing files are never overwritten."""
+    destination = _package_path(output_path)
+    _metadata(name, mod_id, runtime)
+    model = _bounded_file(model_path, MAX_MODEL)
+    _model_layout(model)
+    audio = _audio_sources(audio_dir)
+    manifest = {"format": FORMAT, "version": VERSION, "name": name, "mod_id": mod_id, "runtime": runtime,
+                "model": _entry(MODEL_PATH, model),
+                "audio": {source:_entry(f"audio/{source}", data) for source,data in audio.items()}}
+    encoded = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    stream = destination.open("xb")
+    try:
+        with stream, zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=4, allowZip64=False) as archive:
+            archive.writestr(MANIFEST_PATH, encoded)
+            archive.writestr(MODEL_PATH, model)
+            for source, data in audio.items():
+                archive.writestr(f"audio/{source}", data)
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
+    return destination
+
+
+def _members(archive):
+    entries = archive.infolist()
+    if not 2 <= len(entries) <= len(MEMBER_LIMITS):
+        raise ValueError("Invalid number of vehicle package entries")
+    members = {}
+    folded = set()
+    total_audio = 0
+    for entry in entries:
+        path = entry.orig_filename
+        key = path.casefold()
+        if key in folded:
+            raise ValueError(f"Case-insensitive ZIP filename collision for {path!r}")
+        folded.add(key)
+        limit = MEMBER_LIMITS.get(path)
+        file_type = stat.S_IFMT(entry.external_attr >> 16) if entry.create_system == 3 else 0
+        if (limit is None or path != entry.filename or entry.is_dir() or entry.external_attr & 0x10
+                or file_type not in {0, stat.S_IFREG}):
+            raise ValueError(f"Unexpected vehicle package entry {path!r}")
+        if entry.flag_bits & 1 or entry.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
+            raise ValueError(f"Unsupported compression or encryption for {path}")
+        if not 0 < entry.file_size <= limit or not 0 < entry.compress_size <= MAX_ZIP:
+            raise ValueError(f"Invalid ZIP member size for {path}")
+        if path.startswith("audio/"):
+            total_audio += entry.file_size
+        members[path] = entry
+    if total_audio > MAX_TOTAL_AUDIO:
+        raise ValueError("Total ZIP audio exceeds the package limit")
+    if MANIFEST_PATH not in members or MODEL_PATH not in members:
+        raise ValueError("Vehicle packages require manifest.json and model.glb")
+    return members
+
+
+def _member_data(archive, info):
+    with archive.open(info) as stream:
+        data = stream.read(info.file_size+1)
+    if len(data) != info.file_size:
+        raise ValueError(f"Uncompressed size mismatch for {info.filename}")
+    return data
+
+
+def _read_payload(archive, members, record, path):
+    if not isinstance(record, dict) or set(record) != {"path", "size", "sha256"}:
+        raise ValueError(f"Invalid manifest file record for {path}")
+    digest = record["sha256"]
+    info = members[path]
+    if (record["path"] != path or type(record["size"]) is not int or record["size"] != info.file_size
+            or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+        raise ValueError(f"Invalid manifest path, size or SHA-256 for {path}")
+    data = _member_data(archive, info)
+    if sha256(data).hexdigest() != digest:
+        raise ValueError(f"SHA-256 mismatch for {path}")
+    return data
+
+
+def read_package(path):
+    """Read a validated package into memory without extracting or running anything."""
+    path = _package_path(path)
+    with path.open("rb") as stream:
+        size = stream.seek(0, 2)
+        if not 0 < size <= MAX_ZIP:
+            raise ValueError("Vehicle ZIP exceeds the package limit")
+        _check_directory(stream, size)
+        stream.seek(0)
+        try:
+            with zipfile.ZipFile(stream) as archive:
+                return _read_archive(archive)
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, EOFError, zlib.error) as error:
+            raise ValueError("Invalid or truncated vehicle ZIP") from error
+
+
+def _check_directory(stream, size):
+    # Bound the central directory before zipfile parses and allocates its entries.
+    # The writer uses a single-disk classic ZIP. Neither multi-disk ZIP nor ZIP64
+    # is necessary within the supported package size.
+    offset = max(0, size-65535-_ZIP_END.size)
+    stream.seek(offset)
+    tail = stream.read(size-offset)
+    index = tail.rfind(b"PK\x05\x06")
+    while index >= 0:
+        if len(tail)-index >= _ZIP_END.size:
+            _, disk, first_disk, disk_count, count, directory_size, directory_at, comment = _ZIP_END.unpack_from(tail,index)
+            if index+_ZIP_END.size+comment == len(tail):
+                if (disk != 0 or first_disk != 0 or disk_count != count
+                        or not 2 <= count <= len(MEMBER_LIMITS)
+                        or not 0 < directory_size <= MAX_DIRECTORY
+                        or directory_at+directory_size != offset+index):
+                    raise ValueError("Unsupported or oversized vehicle ZIP directory")
+                return
+        index = tail.rfind(b"PK\x05\x06", 0, index)
+    raise ValueError("Invalid vehicle ZIP directory")
+
+
+def _read_archive(archive):
+    members = _members(archive)
+    manifest = _json(_member_data(archive, members[MANIFEST_PATH]))
+    fields = {"format", "version", "name", "mod_id", "runtime", "model", "audio"}
+    if not isinstance(manifest, dict) or set(manifest) != fields or manifest["format"] != FORMAT:
+        raise ValueError("Invalid vehicle package manifest")
+    if type(manifest["version"]) is not int or manifest["version"] != VERSION:
+        raise ValueError("Unsupported vehicle package version")
+    _metadata(manifest["name"], manifest["mod_id"], manifest["runtime"])
+    audio_records = manifest["audio"]
+    if not isinstance(audio_records, dict) or not set(audio_records) <= AUDIO_TARGETS.keys():
+        raise ValueError("Manifest contains an unsupported audio clip")
+    desired = {MANIFEST_PATH, MODEL_PATH, *(f"audio/{name}" for name in audio_records)}
+    if desired != members.keys():
+        raise ValueError("Manifest and ZIP entries disagree")
+    model = _read_payload(archive, members, manifest["model"], MODEL_PATH)
+    _model_layout(model)
+    audio = {}
+    for name, record in audio_records.items():
+        data = _read_payload(archive, members, record, f"audio/{name}")
+        _wave_clip(data, name)
+        audio[name] = data
+    return VehiclePackage(manifest["name"], manifest["mod_id"], manifest["runtime"], model, audio)

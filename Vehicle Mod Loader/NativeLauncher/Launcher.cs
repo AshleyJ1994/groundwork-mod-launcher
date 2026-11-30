@@ -1,0 +1,758 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace GroundworkLauncher {
+    public sealed class Mod {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Category { get; set; }
+        public string MapTarget { get; set; }
+        public string File { get; set; }
+        public bool Enabled { get; set; }
+    }
+    public sealed class Settings {
+        public string Game { get; set; }
+        public string MapRuntime { get; set; }
+        public string Window { get; set; }
+        public int Slot { get; set; }
+        public bool Safe { get; set; }
+        public List<Mod> Mods { get; set; }
+        public Settings() {
+            Game = @"C:\Program Files (x86)\Steam\steamapps\common\Groundwork Simulator";
+            MapRuntime = ""; Window = "1280x800"; Slot = 10; Safe = true;
+            Mods = new List<Mod>();
+        }
+    }
+    internal sealed class Store {
+        public static readonly string[] Categories = {"Scripts / Tools", "Maps", "Vehicles",
+            "Items", "Production Facilities", "Prefabs"};
+        public static readonly string[] Sizes = {"1024x700", "1280x800", "1600x900", "1920x1080"};
+        public readonly string Home;
+        public readonly string Base;
+        public Store(string home = null, string application = null) {
+            Home = home ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GroundworkLauncher");
+            Base = application ?? AppDomain.CurrentDomain.BaseDirectory;
+        }
+        public string Project { get { return Directory.GetParent(Base.TrimEnd(Path.DirectorySeparatorChar)).FullName; } }
+        public string Builder { get { return Path.Combine(Base, "NativeLauncher", "dist", "Vehicle Runtime Builder.exe"); } }
+        public readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+        string Config { get { return Path.Combine(Home, "launcher.json"); } }
+
+        public Settings Load() {
+            if (File.Exists(Config)) return Json.Deserialize<Settings>(File.ReadAllText(Config));
+            var settings = new Settings { MapRuntime = Path.Combine(Project, "Groundwork-test") };
+            string old = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GroundworkVehicleModLoader", "settings.json");
+            if (File.Exists(old)) {
+                var previous = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(old));
+                settings.Game = Field(previous, "game", settings.Game);
+                settings.Window = Field(previous, "window_size", settings.Window);
+                object slot, safe, packages;
+                if (previous.TryGetValue("slot", out slot) && slot is int) settings.Slot = (int)slot;
+                if (previous.TryGetValue("safe_mode", out safe) && safe is bool) settings.Safe = (bool)safe;
+                if (previous.TryGetValue("packages", out packages) && packages is System.Collections.IEnumerable) {
+                    foreach (var item in (System.Collections.IEnumerable)packages) {
+                        var record = item as Dictionary<string, object>;
+                        if (record == null) continue;
+                        string archive = Field(record, "archive", "");
+                        if (File.Exists(archive)) settings.Mods.Add(new Mod {
+                            Id = Field(record, "mod_id", ""), Name = Field(record, "name", ""), Category = "Vehicles",
+                            File = archive, Enabled = !record.ContainsKey("enabled") || Equals(record["enabled"], true)
+                        });
+                    }
+                }
+            }
+            string bundled = Path.Combine(Base, "Packages", "Volvo L120H.gwsvehicle");
+            if (settings.Mods.Count == 0 && File.Exists(bundled)) settings.Mods.Add(new Mod {
+                Id = "volvo-l120h", Name = "Volvo L120H", Category = "Vehicles", File = bundled, Enabled = true
+            });
+            return settings;
+        }
+        public void Save(Settings settings) {
+            Directory.CreateDirectory(Home);
+            string temp = Path.Combine(Home, Guid.NewGuid().ToString("N") + ".tmp");
+            try {
+                System.IO.File.WriteAllText(temp, Json.Serialize(settings), new UTF8Encoding(false));
+                if (File.Exists(Config)) File.Replace(temp, Config, null);
+                else File.Move(temp, Config);
+            } finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        public Mod Import(string source, string selectedCategory) {
+            string extension = Path.GetExtension(source).ToLowerInvariant();
+            string category = selectedCategory, name = Path.GetFileNameWithoutExtension(source), id = "", target = "";
+            if (extension == ".gwsvehicle") {
+                var output = CallBuilder("--project", Project, "--validate", source);
+                var data = Json.Deserialize<Dictionary<string, object>>(output);
+                category = "Vehicles"; name = Field(data, "name", ""); id = Field(data, "mod_id", "");
+            } else if (extension == ".groundwork-simulator-map" || extension == ".gwsmod") {
+                var manifest = Manifest(source);
+                if (extension == ".groundwork-simulator-map") {
+                    if (Field(manifest, "format", "") != "groundwork-simulator-map" || !VersionOne(manifest, "formatVersion"))
+                        throw new InvalidDataException("This map needs the version 1 Groundwork map format.");
+                    category = "Maps"; id = Field(manifest, "slug", "");
+                    if (id == "main-map" || id == "main-map-v2")
+                        throw new InvalidDataException("This map uses a stock campaign ID. Export it with a unique map slug.");
+                } else {
+                    if (Field(manifest, "format", "") != "groundwork-mod" || !VersionOne(manifest, "version"))
+                        throw new InvalidDataException("This archive needs a version 1 Groundwork mod manifest.");
+                    category = Field(manifest, "category", "");
+                    id = Field(manifest, "mod_id", "");
+                    if (!Categories.Contains(category) || category == "Maps" || category == "Vehicles")
+                        throw new InvalidDataException("Maps and vehicles use their own package formats. Choose a valid category.");
+                    target = MapPlacements.Target(manifest, category);
+                }
+                name = Field(manifest, "name", "");
+            } else {
+                if (category == "All mods") throw new InvalidDataException("Choose a category for this file first.");
+                if (category == "Maps" || category == "Vehicles")
+                    throw new InvalidDataException("Choose a Groundwork map or vehicle package.");
+                if ((extension == ".exe" || extension == ".cmd" || extension == ".bat" ||
+                     extension == ".ps1" || extension == ".dll") && category != "Scripts / Tools")
+                    throw new InvalidDataException("Add programs and scripts under Scripts / Tools.");
+                id = Regex.Replace(name.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+                if (id.Length > 48) id = id.Substring(0, 48).TrimEnd('-');
+            }
+            if (!Regex.IsMatch(id, @"^[a-z0-9][a-z0-9_-]{0,63}$") ||
+                name.Length < 1 || name.Length > 120 || name.Any(Char.IsControl))
+                throw new InvalidDataException("The mod needs a valid ID and display name.");
+            string folder = Path.Combine(Home, "Library", category.Replace(" / ", " and "));
+            Directory.CreateDirectory(folder);
+            string hash = Hash(source);
+            string destination = Path.Combine(folder, id + "-" + hash.Substring(0, 16) + extension);
+            if (!File.Exists(destination)) {
+                string temp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try {
+                    File.Copy(source, temp);
+                    if (Hash(temp) != hash) throw new IOException("The original file changed during import.");
+                    File.Move(temp, destination);
+                } finally { if (File.Exists(temp)) File.Delete(temp); }
+            } else if (Hash(destination) != hash) {
+                throw new IOException("The library copy has changed.");
+            }
+            return new Mod { Id = id, Name = name, File = destination, Category = category, MapTarget = target,
+                Enabled = category == "Vehicles" || category == "Maps" || target.Length != 0 };
+        }
+        static bool VersionOne(Dictionary<string, object> manifest, string key) {
+            object v;
+            return manifest.TryGetValue(key, out v) && v is int && (int)v == 1;
+        }
+        Dictionary<string, object> Manifest(string path) {
+            using (var zip = ZipFile.OpenRead(path)) {
+                var entry = zip.GetEntry("manifest.json");
+                if (entry == null || entry.Length > 65536) throw new InvalidDataException("Missing or oversized package manifest.");
+                using (var reader = new StreamReader(entry.Open())) {
+                    char[] text = new char[65537];
+                    int length = reader.ReadBlock(text, 0, text.Length);
+                    if (length == text.Length) throw new InvalidDataException("Package manifest exceeds the size limit.");
+                    return Json.Deserialize<Dictionary<string, object>>(new string(text, 0, length));
+                }
+            }
+        }
+        public static string Field(Dictionary<string, object> data, string field, string fallback) {
+            object value;
+            return data != null && data.TryGetValue(field, out value) && value is string ? (string)value : fallback;
+        }
+        public static string Hash(string path) {
+            using (var file = File.OpenRead(path))
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
+        }
+        static string Quote(string part) {
+            string escaped = Regex.Replace(part, @"(\\*)""", @"$1$1\""");
+            return "\"" + Regex.Replace(escaped, @"(\\+)$", "$1$1") + "\"";
+        }
+        public string CallBuilder(params string[] args) {
+            if (!File.Exists(Builder)) throw new FileNotFoundException("The bundled vehicle runtime builder is missing.", Builder);
+            var info = new ProcessStartInfo(Builder, String.Join(" ", args.Select(Quote))) {
+                CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true,
+                RedirectStandardError = true, StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8
+            };
+            info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            using (var process = Process.Start(info)) {
+                var error = process.StandardError.ReadToEndAsync();
+                var output = process.StandardOutput.ReadToEndAsync();
+                process.WaitForExit();
+                Task.WaitAll(error, output);
+                if (process.ExitCode != 0)
+                    throw new InvalidOperationException(error.Result.Trim().Length > 0 ? error.Result.Trim() : "Vehicle builder exited with an error.");
+                return output.Result.Trim();
+            }
+        }
+        public string PrepareVehicles(Settings settings, List<Mod> vehicles) {
+            var args = new List<string> {"--project", Project, "--game", settings.Game,
+                "--library", Path.Combine(Base, "Shared Runtimes"), "--"};
+            args.AddRange(vehicles.Select(mod => mod.File));
+            string directory = CallBuilder(args.ToArray());
+            string executable = Path.Combine(directory, "Groundwork Shared Vehicle Mods.exe");
+            if (!File.Exists(executable)) throw new IOException("The prepared vehicle executable was not produced.");
+            return executable;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateHardLink(string newFile, string existingFile, IntPtr unused);
+
+        public string PrepareMaps(Settings settings, List<Mod> maps, List<Mod> placements = null) {
+            placements = placements ?? new List<Mod>();
+            if (String.IsNullOrWhiteSpace(settings.MapRuntime))
+                throw new InvalidOperationException("Choose a compatible Menu Map Selector game folder in Settings.");
+            string source = Path.GetFullPath(settings.MapRuntime);
+            if (String.Equals(source.TrimEnd('\\'), Path.GetFullPath(settings.Game).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Choose your separate map-enabled game copy.");
+            string exe = Path.Combine(source, "game.exe");
+            if (!File.Exists(exe) || !File.Exists(Path.Combine(source, "assets", "assets.pak")))
+                throw new IOException("The map game folder needs game.exe and assets\\assets.pak.");
+            var spec = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(
+                Path.Combine(Base, "NativeLauncher", "MapPatch", "menu-patch-data.json")));
+            string originalHash = Field(spec, "original_sha256", "");
+            string patchedHash = Field(spec, "patched_sha256", "");
+            string executableHash = Hash(exe);
+            if (executableHash != originalHash && executableHash != patchedHash)
+                throw new InvalidOperationException("Maps require the supported Groundwork 0.1.4.7 copy or its Menu Map Selector build.");
+            string workspace = Path.Combine(Home, "Map Sessions");
+            Directory.CreateDirectory(workspace);
+            string stage = Path.Combine(workspace, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stage);
+            CopyFolder(Path.Combine(source, "assets"), Path.Combine(stage, "assets"), true);
+            string shaders = Path.Combine(source, "shaders");
+            if (Directory.Exists(shaders)) CopyFolder(shaders, Path.Combine(stage, "shaders"), false);
+            foreach (string path in Directory.GetFiles(source)) {
+                string extension = Path.GetExtension(path).ToLowerInvariant();
+                if (extension == ".dll" || extension == ".ron" || extension == ".json")
+                    File.Copy(path, Path.Combine(stage, Path.GetFileName(path)));
+            }
+            string stagedExe = Path.Combine(stage, "game.exe");
+            if (executableHash == patchedHash) File.Copy(exe, stagedExe);
+            else PatchMapExecutable(exe, stagedExe, spec);
+            IsolateMapProfile(stagedExe);
+            string mapFolder = Path.Combine(stage, "assets", "maps");
+            Directory.CreateDirectory(mapFolder);
+            foreach (var mod in maps)
+                File.Copy(mod.File, Path.Combine(mapFolder, mod.Id + ".groundwork-simulator-map"));
+            if (placements.Count > 0) {
+                string stockMap = Path.Combine(mapFolder, "main-map.groundwork-simulator-map");
+                var targets = maps.ToDictionary(x => x.Id, x => x.File);
+                targets.Add(MapPlacements.Slug(stockMap), stockMap);
+                foreach (var group in placements.GroupBy(x => x.MapTarget)) {
+                    string path;
+                    if (!targets.TryGetValue(group.Key, out path))
+                        throw new InvalidDataException("Enable the target map " + group.Key + " for " + group.First().Name + ".");
+                    MapPlacements.Build(stockMap, path, group.ToList(), mapFolder);
+                }
+            }
+            return stagedExe;
+        }
+        static void IsolateMapProfile(string executable) {
+            // The upstream 0.1.4.7 image has already passed the selector hash check.
+            // Only the staged copy receives a separate save path and disables cloud writes.
+            int sectionSizeField = 592;
+            int rdataRva = 0x97e2000, rdataRaw = 0x97e0800, originalSize = 0x30abeda;
+            byte[] profile = Encoding.ASCII.GetBytes("groundwork-map-mods0");
+            using (var stream = new FileStream(executable, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+                CheckBytes(stream, sectionSizeField, BitConverter.GetBytes(originalSize));
+                CheckBytes(stream, rdataRaw + originalSize, new byte[profile.Length]);
+                foreach (int call in new[] { 0x4da8f15, 0x4da8f2c }) {
+                    int callRva = call + 0xc00;
+                    int originalRelative = 0x9e75246 - callRva - 7;
+                    CheckBytes(stream, call, new byte[] {0x48, 0x8d, 0x15}.Concat(BitConverter.GetBytes(originalRelative)).ToArray());
+                    WriteBytes(stream, call + 3, BitConverter.GetBytes(rdataRva + originalSize - callRva - 7));
+                }
+                CheckBytes(stream, 0x93de2e1, Hex("ff2531404000"));
+                WriteBytes(stream, 0x93de2e1, Hex("31c0c3909090"));
+                WriteBytes(stream, rdataRaw + originalSize, profile);
+                WriteBytes(stream, sectionSizeField, BitConverter.GetBytes(originalSize + profile.Length));
+            }
+        }
+        static void CheckBytes(Stream stream, long offset, byte[] expected) {
+            stream.Position = offset;
+            foreach (byte value in expected)
+                if (stream.ReadByte() != value) throw new InvalidDataException("Unexpected bytes in the map save-profile adapter.");
+        }
+        static void WriteBytes(Stream stream, long offset, byte[] value) {
+            stream.Position = offset;
+            stream.Write(value, 0, value.Length);
+        }
+        static byte[] Hex(string value) {
+            if (value.Length % 2 != 0) throw new InvalidDataException("Invalid map patch data.");
+            var bytes = new byte[value.Length / 2];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = Convert.ToByte(value.Substring(i * 2, 2), 16);
+            return bytes;
+        }
+        void PatchMapExecutable(string source, string target, Dictionary<string, object> spec) {
+            string dataFolder = Path.Combine(Base, "NativeLauncher", "MapPatch");
+            string payloadPath = Path.Combine(dataFolder, "menu-payload.bin");
+            if (Hash(payloadPath) != Field(spec, "payload_sha256", ""))
+                throw new InvalidDataException("The bundled map selector payload failed verification.");
+            byte[] original = File.ReadAllBytes(source), payload = File.ReadAllBytes(payloadPath);
+            int split = (int)spec["payload_offset"], finalSize = (int)spec["patched_file_size"];
+            if (original.Length != (int)spec["file_size"] || finalSize != original.Length + payload.Length ||
+                split <= 0 || split > original.Length)
+                throw new InvalidDataException("The map selector build does not match the game copy.");
+            byte[] output = new byte[finalSize];
+            Buffer.BlockCopy(original, 0, output, 0, split);
+            foreach (var item in (System.Collections.IEnumerable)spec["patches"]) {
+                var row = (Dictionary<string, object>)item;
+                int offset = (int)row["offset"];
+                byte[] before = Hex(Field(row, "original", "")), after = Hex(Field(row, "patched", ""));
+                if (before.Length != after.Length || offset < 0 || offset > split - before.Length ||
+                    !before.SequenceEqual(output.Skip(offset).Take(before.Length)))
+                    throw new InvalidDataException("The map selector patch did not match the expected game bytes.");
+                Buffer.BlockCopy(after, 0, output, offset, after.Length);
+            }
+            Buffer.BlockCopy(payload, 0, output, split, payload.Length);
+            Buffer.BlockCopy(original, split, output, split + payload.Length, original.Length - split);
+            using (var sha = SHA256.Create()) {
+                string result = BitConverter.ToString(sha.ComputeHash(output)).Replace("-", "").ToLowerInvariant();
+                if (result != Field(spec, "patched_sha256", ""))
+                    throw new InvalidDataException("The staged map selector failed verification.");
+            }
+            File.WriteAllBytes(target, output);
+        }
+        static void CopyFolder(string source, string destination, bool omitMaps) {
+            Directory.CreateDirectory(destination);
+            foreach (string file in Directory.GetFiles(source)) {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+                string target = Path.Combine(destination, Path.GetFileName(file));
+                if (Path.GetFileName(file) != "assets.pak" || !CreateHardLink(target, file, IntPtr.Zero))
+                    File.Copy(file, target);
+            }
+            foreach (string folder in Directory.GetDirectories(source)) {
+                if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) continue;
+                if (omitMaps && String.Equals(Path.GetFileName(folder), "maps", StringComparison.OrdinalIgnoreCase)) {
+                    string target = Path.Combine(destination, "maps");
+                    Directory.CreateDirectory(target);
+                    foreach (string map in Directory.GetFiles(folder))
+                        if (Path.GetFileName(map).StartsWith("main-map.", StringComparison.OrdinalIgnoreCase) ||
+                            Path.GetFileName(map).StartsWith("main-map-v2.", StringComparison.OrdinalIgnoreCase))
+                            File.Copy(map, Path.Combine(target, Path.GetFileName(map)));
+                } else CopyFolder(folder, Path.Combine(destination, Path.GetFileName(folder)), false);
+            }
+        }
+    }
+
+
+    internal sealed class Launcher : Form {
+        static readonly Color Ink = Color.FromArgb(236, 237, 232), Fade = Color.FromArgb(166, 176, 166),
+            BaseColor = Color.FromArgb(20, 25, 23), Sidebar = Color.FromArgb(27, 34, 30),
+            PanelColor = Color.FromArgb(34, 42, 37), Line = Color.FromArgb(49, 62, 54),
+            Gold = Color.FromArgb(249, 194, 92), Green = Color.FromArgb(176, 209, 160);
+        readonly Store store;
+        Settings settings;
+        string category = "All mods";
+        readonly Dictionary<string, Button> navigation = new Dictionary<string, Button>();
+        DataGridView grid;
+        Button launch, import, toggle, tool, configure;
+        Label title, subtitle, detailTitle, detailKind, detailBody, detailStatus, footer, session;
+        PictureBox preview;
+        bool busy, refreshing;
+        Mod Selected {
+            get { return grid.CurrentRow == null ? null : grid.CurrentRow.Tag as Mod; }
+        }
+        public Launcher(Store source = null) {
+            store = source ?? new Store();
+            string startupMessage = "";
+            try { settings = store.Load(); } catch (Exception error) {
+                settings = new Settings(); startupMessage = "Could not read saved settings. " + error.Message;
+            }
+            SuspendLayout();
+            Text = "Groundwork Mod Launcher";
+            StartPosition = FormStartPosition.CenterScreen;
+            MinimumSize = new Size(930, 610);
+            Size = new Size(1200, 750);
+            BackColor = BaseColor; ForeColor = Ink;
+            Font = new Font("Segoe UI", 10f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Build();
+            ShowCategory("All mods");
+            if (startupMessage != "") footer.Text = startupMessage;
+            ResumeLayout(true);
+        }
+        static Label TextLabel(string text, float size, Color color, FontStyle weight = FontStyle.Regular) {
+            return new Label { Text = text, ForeColor = color,
+                Font = new Font("Segoe UI", size, weight), AutoSize = true,
+                Margin = new Padding(0), BackColor = Color.Transparent };
+        }
+        static Button Action(string text, bool primary = false) {
+            var b = new Button { Text = text, AutoSize = true, Height = 39, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(13, 0, 13, 0), FlatStyle = FlatStyle.Flat,
+                BackColor = primary ? Gold : Line, ForeColor = primary ? BaseColor : Ink,
+                Font = new Font("Segoe UI Semibold", 10f), Margin = new Padding(0, 0, 8, 0) };
+            b.FlatAppearance.BorderSize = 0;
+            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(255, 213, 135) : Color.FromArgb(61, 76, 67);
+            return b;
+        }
+        void Build() {
+            var frame = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0),
+                ColumnCount = 2, RowCount = 1, BackColor = BaseColor };
+            frame.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 233));
+            frame.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            Controls.Add(frame);
+            var rail = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0),
+                Padding = new Padding(17, 19, 17, 18), BackColor = Sidebar, ColumnCount = 1, RowCount = 3 };
+            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 107));
+            rail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            frame.Controls.Add(rail, 0, 0);
+            var brand = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, Margin = Padding.Empty };
+            var mark = new Panel { Width = 37, Height = 34, Margin = new Padding(0, 0, 0, 7), BackColor = Gold };
+            mark.Paint += delegate(object sender, PaintEventArgs e) {
+                using (var pen = new Pen(BaseColor, 3)) {
+                    e.Graphics.DrawLines(pen, new [] { new Point(7,23), new Point(13,13), new Point(19,19), new Point(28,9) });
+                    e.Graphics.DrawLine(pen, 7, 28, 29, 28);
+                }
+            };
+            brand.Controls.Add(mark);
+            brand.Controls.Add(TextLabel("GROUNDWORK", 13, Ink, FontStyle.Bold));
+            brand.Controls.Add(TextLabel("Mod Launcher", 10, Fade));
+            rail.Controls.Add(brand, 0, 0);
+            var menu = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, Margin = Padding.Empty, AutoScroll = true };
+            foreach (string entry in new [] {"All mods"}.Concat(Store.Categories)) {
+                string value = entry;
+                var nav = Action(entry);
+                nav.AutoSize = false; nav.Size = new Size(197, 41); nav.TextAlign = ContentAlignment.MiddleLeft;
+                nav.Padding = new Padding(12, 0, 4, 0);
+                nav.Margin = new Padding(0, 0, 0, 5);
+                nav.Click += delegate { ShowCategory(value); };
+                menu.Controls.Add(nav); navigation[value] = nav;
+            }
+            rail.Controls.Add(menu, 0, 1);
+            configure = Action("Settings");
+            configure.AutoSize = false; configure.Dock = DockStyle.Fill;
+            configure.Margin = new Padding(0, 8, 0, 0);
+            configure.Click += delegate { OpenSettings(); };
+            rail.Controls.Add(configure, 0, 2);
+
+            var content = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1,
+                Padding = new Padding(25, 21, 25, 17), Margin = Padding.Empty };
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 79));
+            content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            frame.Controls.Add(content, 1, 0);
+            var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
+                Margin = Padding.Empty };
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            heading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            title = TextLabel("", 25, Ink, FontStyle.Bold);
+            subtitle = TextLabel("", 10, Fade);
+            heading.Controls.Add(title, 0, 0); heading.Controls.Add(subtitle, 0, 1);
+            import = Action("Import mods…"); import.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+            import.Click += async delegate { await ImportMods(); };
+            heading.Controls.Add(import, 1, 0);
+            content.Controls.Add(heading, 0, 0);
+
+            var work = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2,
+                RowCount = 1, Margin = Padding.Empty };
+            work.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            work.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 275));
+            content.Controls.Add(work, 0, 1);
+            grid = new DataGridView { Dock = DockStyle.Fill, BackgroundColor = PanelColor, BorderStyle = BorderStyle.None,
+                GridColor = Line, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
+                EnableHeadersVisualStyles = false, ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
+                AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false, AllowUserToResizeColumns = false, ReadOnly = true,
+                RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                MultiSelect = false, Margin = new Padding(0, 0, 15, 0), AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                AccessibleName = "Mod packages" };
+            grid.RowTemplate.Height = 44;
+            grid.ColumnHeadersHeight = 37;
+            grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle { BackColor = Sidebar, ForeColor = Fade,
+                Font = new Font("Segoe UI Semibold", 10f), Padding = new Padding(8, 0, 0, 0) };
+            grid.DefaultCellStyle = new DataGridViewCellStyle { BackColor = PanelColor, ForeColor = Ink,
+                SelectionBackColor = Color.FromArgb(55, 73, 61), SelectionForeColor = Ink, Padding = new Padding(8, 0, 0, 0) };
+            grid.Columns.Add("name", "Mod");
+            grid.Columns.Add("category", "Category");
+            grid.Columns.Add("status", "Session");
+            grid.Columns[0].FillWeight = 127; grid.Columns[1].FillWeight = 99; grid.Columns[2].FillWeight = 74;
+            foreach (DataGridViewColumn col in grid.Columns) col.SortMode = DataGridViewColumnSortMode.NotSortable;
+            grid.SelectionChanged += delegate { if (!refreshing) ShowDetail(); };
+            grid.KeyDown += delegate(object sender, KeyEventArgs e) {
+                if (e.KeyCode == Keys.Space) { Toggle(); e.SuppressKeyPress = true; }
+            };
+            work.Controls.Add(grid, 0, 0);
+            var details = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty,
+                Padding = new Padding(15), FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                BackColor = PanelColor, AutoScroll = true };
+            preview = new PictureBox { Size = new Size(241, 146), SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Sidebar, Margin = new Padding(0, 0, 0, 12) };
+            details.Controls.Add(preview);
+            detailKind = TextLabel("", 9, Green, FontStyle.Bold);
+            detailTitle = TextLabel("", 16, Ink, FontStyle.Bold);
+            detailStatus = TextLabel("", 10, Gold);
+            detailBody = TextLabel("", 10, Fade);
+            foreach (var label in new [] {detailKind, detailTitle, detailStatus, detailBody}) {
+                label.MaximumSize = new Size(240, 0); label.Margin = new Padding(0, 0, 0, 10);
+                details.Controls.Add(label);
+            }
+            toggle = Action("Enable"); toggle.Click += delegate { Toggle(); };
+            tool = Action("Show package"); tool.Click += delegate { OpenSelected(); };
+            details.Controls.Add(toggle); details.Controls.Add(tool);
+            toggle.Margin = new Padding(0, 2, 0, 7);
+            work.Controls.Add(details, 1, 0);
+
+            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 11, 0, 0),
+                ColumnCount = 3, RowCount = 1 };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer = new Label { Dock = DockStyle.Fill, ForeColor = Fade, AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty };
+            session = TextLabel("", 10, Fade); session.Anchor = AnchorStyles.Right;
+            session.Margin = new Padding(10, 0, 17, 0);
+            launch = Action("Launch game", true);
+            launch.Margin = Padding.Empty; launch.Anchor = AnchorStyles.Right;
+            launch.Click += async delegate { await Launch(); };
+            bottom.Controls.Add(footer, 0, 0); bottom.Controls.Add(session, 1, 0); bottom.Controls.Add(launch, 2, 0);
+            content.Controls.Add(bottom, 0, 2);
+        }
+        static bool InGame(Mod mod) { return mod.Category == "Vehicles" || WorldMod(mod); }
+        static bool WorldMod(Mod mod) { return mod.Category == "Maps" || !String.IsNullOrEmpty(mod.MapTarget); }
+        static bool RunnableTool(Mod mod) {
+            if (mod.Category != "Scripts / Tools") return false;
+            switch (Path.GetExtension(mod.File).ToLowerInvariant()) {
+                case ".exe": case ".cmd": case ".bat": case ".ps1": return true;
+                default: return false;
+            }
+        }
+        bool MapMode {
+            get { return category == "Maps" || MapPlacements.Categories.Contains(category) ||
+                    (category == "All mods" && Selected != null && WorldMod(Selected)); }
+        }
+        static string Capability(string category) {
+            switch (category) {
+                case "Maps": return "Enable maps and launch them with a compatible Groundwork 0.1.4.7 game copy.";
+                case "Vehicles": return "Enabled packages appear in the Machine Dealer on supported Steam builds.";
+                case "Scripts / Tools": return "Run standalone tools and scripts on demand. Keep supporting assets in your collection.";
+                case "Items": return "Enable packages that place stock items on a target map.";
+                case "Production Facilities": return "Enable packages that place native trommels and conveyors on a target map.";
+                case "Prefabs": return "Enable packages that place stock prefab assets on a target map.";
+                default: return "Manage your library and choose what to launch.";
+            }
+        }
+        void ShowCategory(string value) {
+            category = value;
+            foreach (var item in navigation) {
+                item.Value.BackColor = item.Key == category ? Gold : Sidebar;
+                item.Value.ForeColor = item.Key == category ? BaseColor : Ink;
+            }
+            title.Text = value;
+            subtitle.Text = Capability(value);
+            RefreshRows();
+        }
+        void RefreshRows() {
+            var last = Selected;
+            refreshing = true;
+            grid.Rows.Clear();
+            foreach (var mod in settings.Mods.Where(m => category == "All mods" || m.Category == category)
+                     .OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase)) {
+                int row = grid.Rows.Add(mod.Name, mod.Category, InGame(mod) ? (mod.Enabled ? "Enabled" : "Disabled") :
+                    RunnableTool(mod) ? "On demand" : "Stored");
+                grid.Rows[row].Tag = mod;
+                grid.Rows[row].Cells[2].Style.ForeColor = mod.Enabled ? Green : Fade;
+                if (last != null && last.Id == mod.Id && last.Category == mod.Category) grid.CurrentCell = grid.Rows[row].Cells[0];
+            }
+            refreshing = false;
+            ShowDetail();
+        }
+        void ShowDetail() {
+            var mod = Selected;
+            detailTitle.Text = mod == null ? "No packages here" : mod.Name;
+            detailKind.Text = mod == null ? "" : mod.Category;
+            detailStatus.Text = mod == null ? "" : InGame(mod) ? (mod.Enabled ? "Enabled for launch" : "Disabled")
+                : mod.Category == "Scripts / Tools" ? "On-demand tools and files" : "Library only";
+            detailBody.Text = Capability(category == "All mods" && mod != null ? mod.Category : category);
+            if (mod != null && !String.IsNullOrEmpty(mod.MapTarget))
+                detailBody.Text += "\r\n\r\nTarget map: " + mod.MapTarget;
+            string art = mod != null && mod.Id == "volvo-l120h" && mod.Category == "Vehicles"
+                ? Path.Combine(store.Project, "rea-backends", "Per-machine-playtest", "Volvo L120H Dealer.png") : "";
+            if (!String.Equals(preview.Tag as string, art, StringComparison.Ordinal)) {
+                var old = preview.Image; preview.Image = null;
+                if (old != null) old.Dispose();
+                if (File.Exists(art)) {
+                    try { using (var image = Image.FromFile(art)) preview.Image = new Bitmap(image); }
+                    catch (ArgumentException) { }
+                }
+                preview.Tag = art;
+            }
+            preview.Visible = preview.Image != null;
+            toggle.Visible = mod != null && InGame(mod);
+            toggle.Text = mod != null && mod.Enabled ? "Disable" : "Enable";
+            bool runnable = mod != null && RunnableTool(mod);
+            tool.Visible = mod != null;
+            tool.Text = runnable ? (Path.GetExtension(mod.File).Equals(".exe", StringComparison.OrdinalIgnoreCase) ? "Run tool" : "Run script")
+                : "Show package";
+            bool maps = MapMode;
+            int enabled = settings.Mods.Count(m => m.Enabled && (maps ? WorldMod(m) : m.Category == "Vehicles"));
+            launch.Text = maps ? "Launch map game" : enabled > 0 ? "Launch game" : "Launch stock game";
+            string unit = maps ? " world mod" : " vehicle";
+            session.Text = enabled + unit + (enabled == 1 ? "" : "s") + " enabled" +
+                (maps || enabled == 0 ? "" : "  /  Slot " + settings.Slot);
+            launch.Enabled = !busy && (!maps || enabled != 0);
+            toggle.Enabled = tool.Enabled = import.Enabled = configure.Enabled = !busy;
+        }
+        void Toggle() {
+            var mod = Selected;
+            if (busy || mod == null || !InGame(mod)) return;
+            mod.Enabled = !mod.Enabled;
+            try { store.Save(settings); } catch (Exception error) {
+                mod.Enabled = !mod.Enabled; footer.Text = error.Message;
+            }
+            RefreshRows();
+        }
+        async Task ImportMods() {
+            if (busy) return;
+            string[] paths;
+            using (var picker = new OpenFileDialog { Title = "Import Groundwork mods", Multiselect = true, CheckFileExists = true,
+                Filter = "Groundwork packages|*.gwsvehicle;*.groundwork-simulator-map;*.gwsmod|All files|*.*", FilterIndex = 1 }) {
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                paths = picker.FileNames;
+            }
+            string target = category;
+            busy = true; footer.Text = "Validating and copying packages…"; ShowDetail();
+            var previous = settings.Mods.ToList();
+            try {
+                var errors = new List<string>();
+                var entries = await Task.Run(() => {
+                    var good = new List<Mod>();
+                    foreach (string path in paths) {
+                        try { good.Add(store.Import(path, target)); }
+                        catch (Exception error) { errors.Add(Path.GetFileName(path) + ": " + error.Message); }
+                    }
+                    return good;
+                });
+                foreach (var mod in entries) {
+                    var old = settings.Mods.FirstOrDefault(m => m.Category == mod.Category && m.Id == mod.Id);
+                    if (old != null) { mod.Enabled = old.Enabled; settings.Mods.Remove(old); }
+                    settings.Mods.Add(mod);
+                }
+                if (entries.Count != 0) store.Save(settings);
+                footer.Text = entries.Count + " imported" + (errors.Count == 0 ? "." : " · " + errors.Count + " could not be imported.");
+                if (errors.Count != 0) ShowMessages("Import results", errors);
+                if (entries.Count != 0 && target != "All mods" && entries.All(m => m.Category == entries[0].Category))
+                    category = entries[0].Category;
+            } catch (Exception error) { settings.Mods = previous; footer.Text = error.Message; }
+            finally { busy = false; ShowCategory(category); }
+        }
+        void ShowMessages(string heading, IEnumerable<string> messages) {
+            using (var dialog = new Form { Text = heading, StartPosition = FormStartPosition.CenterParent,
+                BackColor = Sidebar, ForeColor = Ink, Size = new Size(600, 330), Padding = new Padding(15),
+                MinimizeBox = false, MaximizeBox = false }) {
+                var textbox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical,
+                    ReadOnly = true, BackColor = PanelColor, ForeColor = Ink, Text = String.Join("\r\n\r\n", messages) };
+                var close = Action("Close"); close.Dock = DockStyle.Bottom;
+                close.Click += delegate { dialog.Close(); };
+                dialog.Controls.Add(textbox); dialog.Controls.Add(close); dialog.ShowDialog(this);
+            }
+        }
+        void OpenSelected() {
+            var mod = Selected;
+            if (busy || mod == null) return;
+            try {
+                if (!File.Exists(mod.File)) throw new IOException("The package file is missing. Import it again.");
+                string directory = Path.GetDirectoryName(mod.File);
+                if (!RunnableTool(mod)) Process.Start("explorer.exe", "/select,\"" + mod.File + "\"");
+                else if (Path.GetExtension(mod.File).Equals(".ps1", StringComparison.OrdinalIgnoreCase)) {
+                    string pwsh = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+                    Process.Start(new ProcessStartInfo(pwsh, "-NoProfile -File \"" + mod.File + "\"") {
+                        WorkingDirectory = directory, UseShellExecute = false
+                    });
+                } else Process.Start(new ProcessStartInfo(mod.File) { WorkingDirectory = directory, UseShellExecute = true });
+            } catch (Exception error) { footer.Text = error.Message; }
+        }
+        async Task Launch() {
+            if (busy) return;
+            bool maps = MapMode;
+            var mods = settings.Mods.Where(m => m.Enabled && (maps ? WorldMod(m) : m.Category == "Vehicles")).ToList();
+            busy = true; footer.Text = "Preparing game files…"; ShowDetail();
+            try {
+                if (Process.GetProcesses().Any(p => p.MainWindowTitle == "Groundwork Simulator"))
+                    throw new InvalidOperationException("Close Groundwork before starting another session.");
+                string path = await Task.Run(() => maps ? store.PrepareMaps(settings,
+                    mods.Where(m => m.Category == "Maps").ToList(), mods.Where(m => !String.IsNullOrEmpty(m.MapTarget)).ToList()) :
+                    mods.Count > 0 ? store.PrepareVehicles(settings, mods) : Path.Combine(settings.Game, "game.exe"));
+                string args = mods.Count == 0 || maps ? "" : "--no-menu --slot " + settings.Slot + " --difficulty creative --window-size " +
+                    settings.Window + (settings.Safe ? " --safe-mode" : "");
+                Process.Start(new ProcessStartInfo(path, args) { WorkingDirectory = Path.GetDirectoryName(path), UseShellExecute = false });
+                footer.Text = maps ? (mods.Any(m => !String.IsNullOrEmpty(m.MapTarget)) ?
+                    "Game started. Choose the Worksite Mods variant in New Game." : "Game started. Choose your map in New Game.")
+                    : "Groundwork started.";
+            } catch (Exception error) {
+                footer.Text = error.Message; ShowMessages("Could not start Groundwork", new [] {error.Message});
+            } finally { busy = false; ShowDetail(); }
+        }
+        void OpenSettings() {
+            if (busy) return;
+            using (var dialog = new Form { Text = "Launcher settings", StartPosition = FormStartPosition.CenterParent,
+                BackColor = Sidebar, ForeColor = Ink, Size = new Size(735, 365), Padding = new Padding(20),
+                FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false }) {
+                var table = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 7, ColumnCount = 3 };
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
+                for (int i = 0; i < 5; i++) table.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
+                table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                table.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+                dialog.Controls.Add(table);
+                var game = FolderField(table, 0, "Steam game folder", settings.Game, dialog);
+                var map = FolderField(table, 1, "Map game copy (0.1.4.7)", settings.MapRuntime, dialog);
+                var slot = new NumericUpDown { Minimum = 1, Maximum = 10, Value = Math.Min(10, Math.Max(1, settings.Slot)), Width = 70 };
+                var size = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
+                size.Items.AddRange(Store.Sizes); size.SelectedItem = Store.Sizes.Contains(settings.Window) ? settings.Window : Store.Sizes[1];
+                var safe = new CheckBox { AutoSize = true, Checked = settings.Safe, Text = "Start vehicle sessions in safe mode" };
+                table.Controls.Add(TextLabel("Vehicle save slot", 10, Ink), 0, 2); table.Controls.Add(slot, 1, 2);
+                table.Controls.Add(TextLabel("Vehicle window size", 10, Ink), 0, 3); table.Controls.Add(size, 1, 3);
+                table.Controls.Add(safe, 1, 4);
+                var message = TextLabel("", 9, Gold); message.MaximumSize = new Size(600, 0);
+                table.Controls.Add(message, 0, 5); table.SetColumnSpan(message, 3);
+                var apply = Action("Save settings", true); table.Controls.Add(apply, 1, 6);
+                apply.Click += delegate {
+                    try {
+                        if (!File.Exists(Path.Combine(game.Text, "game.exe"))) throw new IOException("Select the Steam folder containing game.exe.");
+                        if (map.Text.Length > 0 && !File.Exists(Path.Combine(map.Text, "game.exe")))
+                            throw new IOException("Select the compatible map game folder containing game.exe.");
+                        var next = new Settings { Game = Path.GetFullPath(game.Text), MapRuntime = map.Text.Trim(),
+                            Slot = (int)slot.Value, Window = (string)size.SelectedItem, Safe = safe.Checked, Mods = settings.Mods };
+                        store.Save(next); settings = next; dialog.Close(); ShowDetail();
+                    } catch (Exception error) { message.Text = error.Message; }
+                };
+                dialog.AcceptButton = apply; dialog.ShowDialog(this);
+            }
+        }
+        static TextBox FolderField(TableLayoutPanel table, int row, string label, string value, Form owner) {
+            var text = new TextBox { Text = value, Dock = DockStyle.Fill, BackColor = PanelColor, ForeColor = Ink };
+            var browse = Action("Browse");
+            table.Controls.Add(TextLabel(label, 10, Ink), 0, row);
+            table.Controls.Add(text, 1, row); table.Controls.Add(browse, 2, row);
+            browse.Click += delegate {
+                using (var picker = new FolderBrowserDialog { ShowNewFolderButton = false, SelectedPath = text.Text })
+                    if (picker.ShowDialog(owner) == DialogResult.OK) text.Text = picker.SelectedPath;
+            };
+            return text;
+        }
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int length);
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            int enabled = 1;
+            DwmSetWindowAttribute(Handle, 20, ref enabled, sizeof(int));
+        }
+        [STAThread] static void Main() {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new Launcher());
+        }
+    }
+}

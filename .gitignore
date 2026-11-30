@@ -1,0 +1,15 @@
+*.exe
+*.dll
+*.pak
+*.bin
+*.gwsvehicle
+*.groundwork-simulator-map
+__pycache__/
+build/
+dist/
+MapPatch/
+Shared Runtimes/
+Installed/
+Packages/
+rea-backends/
+Groundwork-test/

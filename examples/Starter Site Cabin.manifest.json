@@ -1,0 +1,20 @@
+{
+  "format": "groundwork-mod",
+  "version": 1,
+  "name": "Starter Site Cabin",
+  "mod_id": "starter-site-cabin",
+  "category": "Prefabs",
+  "target_map": "main-map-v2",
+  "placements": [
+    {
+      "asset_id": "village-house",
+      "position": [
+        -211,
+        0,
+        44
+      ],
+      "heading": 1.57,
+      "label": "Worksite Mods site cabin"
+    }
+  ]
+}

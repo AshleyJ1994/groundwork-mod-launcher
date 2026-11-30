@@ -1,0 +1,19 @@
+{
+  "format": "groundwork-mod",
+  "version": 1,
+  "name": "Starter Wash Table",
+  "mod_id": "starter-wash-table",
+  "category": "Items",
+  "target_map": "main-map-v2",
+  "placements": [
+    {
+      "asset_id": "gold-table",
+      "position": [
+        -203,
+        0,
+        45
+      ],
+      "label": "Worksite Mods wash table"
+    }
+  ]
+}
