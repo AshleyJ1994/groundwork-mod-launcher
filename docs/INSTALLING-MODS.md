@@ -61,6 +61,26 @@ For the tipper, hitch a compatible tractor and park. **Numpad 0** engages PTO, *
 
 The legacy standalone tipper ZIP remains available for old standalone saves. For a new installation, use the two packages and the current launcher.
 
+### Configure the PTO panel
+
+Build the launcher from the current source and import [Groundwork PTO with panel configuration](../downloads/groundwork-pto-configurable.gwsmod?raw=1) in place of the original PTO package. The launcher uses the newly imported package for the same mod ID.
+
+Launch your tipper session once. Close the game and edit `Tipper PTO.ini` beside `Groundwork Shared Vehicle Mods.exe` in that session's folder under `Shared Runtimes`, beside the launcher. Each prepared session stores its own settings.
+
+```ini
+[Panel]
+Visible=1
+Layout=Compact
+Corner=BottomRight
+ScalePercent=85
+OffsetX=24
+OffsetY=36
+```
+
+`Layout` accepts `Full` or `Compact`. Full adds the air, hydraulic pressure and oil temperature gauges. `Corner` accepts `TopLeft`, `TopRight`, `BottomLeft` or `BottomRight`. `ScalePercent` accepts 65–160. Offsets measure the gap inwards from the selected edges at 100% Windows scaling. The panel fits within the game window. Set `Visible=0` to start with the panel hidden.
+
+Edit `[Keys]` to change the bindings. PTO defaults to `NUMPAD0`. Use `NONE` to disable a binding. Edit `[Engine]` to adjust the raise, hold and lower RPM targets from 600 to 1,800. Relaunch the game to apply changes.
+
 ## Troubleshooting
 
 | What you see | What to check |

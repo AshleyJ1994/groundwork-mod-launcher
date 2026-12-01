@@ -23,6 +23,10 @@ RELEASE = {
         "Tipper PTO.ini": (576, "0a87180ed158fb9852386dea215bcee5099074c69c7ce87e2bd9c84b7681da4f"),
     },
 }
+CONFIGURABLE_PTO = {
+    "GroundworkTipperPTO.dll": (181760, "7e20baa5224cb1f79eed40df212e50ff328e4f5ec86f92f9f1e5b3570567e219"),
+    "Tipper PTO.ini": (621, "0a8e9f214bbe917b4d50c82001390e2cabd8f1c01e5abdaa60181bca52de0554"),
+}
 
 
 def manifest(mod_id):
@@ -66,6 +70,8 @@ def read_addon(path):
             expected = RELEASE[mod_id]
             if sorted(archive.namelist()) != sorted(["manifest.json", *expected]):
                 raise ValueError("The add-on files do not match its manifest")
+            if mod_id == PTO and archive.getinfo("GroundworkTipperPTO.dll").file_size == CONFIGURABLE_PTO["GroundworkTipperPTO.dll"][0]:
+                expected = CONFIGURABLE_PTO
             payloads = {name: read_member(archive, name, details[0], details) for name, details in expected.items()}
             return Addon(metadata, payloads)
     except (BadZipFile, KeyError, NotImplementedError, RuntimeError) as error:

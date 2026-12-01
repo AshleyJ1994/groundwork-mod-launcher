@@ -393,8 +393,14 @@ def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *,
                 or record.get("runtime_sha256") != digest(target / SHARED_EXE)
                 or list(pack_stamp(target / "assets" / "assets.pak")) != inputs["stock_pack_stamp"]
                 or any(not (target / name).is_file() or digest(target / name) != sha256(data).hexdigest()
-                       for name, data in addon_files.items())):
+                       for name, data in addon_files.items() if name != "Tipper PTO.ini")):
             raise ValueError(f"The prepared shared runtime changed on disk: {target}")
+        if pto and not (target / "Tipper PTO.ini").exists():
+            try:
+                with (target / "Tipper PTO.ini").open("xb") as config:
+                    config.write(pto.payloads["Tipper PTO.ini"])
+            except FileExistsError:
+                pass
         return target
 
     if target.is_dir():

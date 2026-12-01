@@ -1,0 +1,281 @@
+#define WIN32_LEAN_AND_MEAN
+#include "tipper_pto_panel.h"
+#include "tipper_capacity.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+
+enum { WIDTH = 356, HEIGHT = 197, GAUGE_HEIGHT = 56, PAYLOAD_HEIGHT = 38,
+       LOADING_WIDTH = 294, LOADING_HEIGHT = 83 };
+
+static const wchar_t panel_class[] = L"GroundworkTipperPtoPanel";
+static const COLORREF transparent = RGB(255, 0, 255);
+static const COLORREF ink = RGB(246, 242, 226);
+static const COLORREF muted = RGB(176, 181, 170);
+static const COLORREF yellow = RGB(245, 187, 80);
+static const COLORREF green = RGB(145, 207, 166);
+static const COLORREF panel_colour = RGB(23, 28, 26);
+static const COLORREF border = RGB(72, 80, 68);
+static const COLORREF well = RGB(33, 39, 34);
+static const COLORREF track = RGB(50, 58, 50);
+
+static struct {
+    HWND window, owner;
+    PtoReading reading;
+    BOOL visible;
+    PtoPanelSettings settings;
+    PtoBindings bindings;
+} panel;
+
+static int panel_height(void) {
+    if (panel.reading.cargo_only) return LOADING_HEIGHT;
+    return HEIGHT - (panel.settings.compact ? GAUGE_HEIGHT : 0) +
+        (panel.reading.payload_unit != PTO_PAYLOAD_UNAVAILABLE ? PAYLOAD_HEIGHT : 0);
+}
+
+static int panel_width(void) {
+    return panel.reading.cargo_only ? LOADING_WIDTH : WIDTH;
+}
+
+static void rounded(HDC dc, int x, int y, int w, int h, int radius,
+                    COLORREF fill, COLORREF edge) {
+    HBRUSH brush = CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, 1, edge);
+    HGDIOBJ old_brush = SelectObject(dc, brush);
+    HGDIOBJ old_pen = SelectObject(dc, pen);
+    RoundRect(dc, x, y, x+w, y+h, radius, radius);
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    DeleteObject(pen);
+    DeleteObject(brush);
+}
+
+static void label(HDC dc, const wchar_t *value, RECT at, HFONT font,
+                  COLORREF colour, UINT alignment) {
+    HGDIOBJ old_font = SelectObject(dc, font);
+    SetTextColor(dc, colour);
+    DrawTextW(dc, value, -1, &at, alignment | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(dc, old_font);
+}
+
+static double fill_ratio(double value) {
+    return fmin(fmax(value, 0), 1);
+}
+
+static void meter(HDC dc, int x, int y, int width, int height, double ratio, COLORREF accent) {
+    rounded(dc, x, y, width, height, 3, track, track);
+    const int filled = (int)lround(fill_ratio(ratio)*width);
+    if (filled > 0)
+        rounded(dc, x, y, filled, height, 3, accent, accent);
+}
+
+static void metric(HDC dc, int x, const wchar_t *name, const wchar_t *value,
+                   double ratio, COLORREF accent, HFONT small, HFONT value_font) {
+    rounded(dc, x, 91, 105, 50, 8, well, well);
+    label(dc, name, (RECT){x+9, 95, x+96, 111}, small, muted, DT_LEFT);
+    label(dc, value, (RECT){x+9, 110, x+96, 131}, value_font, ink, DT_LEFT);
+    meter(dc, x+9, 132, 87, 3, ratio, accent);
+}
+
+static void paint_loading(HDC dc, HFONT small, HFONT number) {
+    const double ratio = fill_ratio((double)panel.reading.payload/TIPPER_CAPACITY_M3);
+    wchar_t amount[32], capacity[28], percent[8];
+    swprintf_s(amount, _countof(amount), L"%.2f m\x00b3", (double)panel.reading.payload);
+    swprintf_s(capacity, _countof(capacity), L"of %.1f m\x00b3", (double)TIPPER_CAPACITY_M3);
+    swprintf_s(percent, _countof(percent), L"%u%%", (unsigned)lround(ratio*100));
+    label(dc, L"TRAILER FILL", (RECT){14, 9, 152, 26}, small, muted, DT_LEFT);
+    label(dc, percent, (RECT){214, 9, 280, 26}, small, yellow, DT_RIGHT);
+    label(dc, amount, (RECT){14, 25, 184, 63}, number, ink, DT_LEFT);
+    label(dc, capacity, (RECT){190, 38, 280, 62}, small, muted, DT_RIGHT);
+    meter(dc, 14, 68, 266, 6, ratio, yellow);
+}
+
+static void paint_bindings(HDC dc, int top, HFONT small, HFONT key_font) {
+    static const wchar_t *const actions[ACTION_COUNT] = {
+        L"Toggle PTO", L"Raise bed", L"Hold bed", L"Lower bed", L"Panel"
+    };
+    for (int i=0;i<ACTION_COUNT;i++) {
+        const int x = 14 + 66*i;
+        rounded(dc, x, top, 62, 23, 6, well, border);
+        label(dc, panel.bindings.key[i], (RECT){x+3, top, x+59, top+23}, key_font,
+              i == TOGGLE_PANEL ? yellow : ink, DT_CENTER | DT_END_ELLIPSIS);
+        label(dc, actions[i], (RECT){x, top+25, x+62, top+43}, small,
+              muted, DT_CENTER);
+    }
+}
+
+static void paint_controls(HDC dc, HFONT title, HFONT small, HFONT value_font, HFONT number) {
+    const COLORREF status = panel.reading.pto ? green : muted;
+    label(dc, L"TIPPER PTO", (RECT){14, 7, 160, 31}, title, ink, DT_LEFT);
+    rounded(dc, 257, 15, 8, 8, 8, status, status);
+    label(dc, panel.reading.pto ? L"ENGAGED" : L"OFF",
+          (RECT){274, 7, 342, 31}, small, status, DT_LEFT);
+
+    rounded(dc, 14, 37, 328, 47, 8, well, well);
+    label(dc, L"BED ANGLE", (RECT){24, 39, 117, 55}, small, muted, DT_LEFT);
+    wchar_t angle[24];
+    swprintf_s(angle, _countof(angle), L"%u.%u\x00b0",
+               panel.reading.angle_tenths/10, panel.reading.angle_tenths%10);
+    label(dc, angle, (RECT){24, 53, 117, 80}, number, ink, DT_LEFT);
+    const wchar_t *directions[] = {L"RAISE", L"HOLD", L"LOWER"};
+    const int active = 1-panel.reading.direction;
+    for (int i=0;i<3;i++) {
+        const int x = 127 + i*69;
+        if (active == i)
+            rounded(dc, x, 52, 65, 22, 5, yellow, yellow);
+        label(dc, directions[i], (RECT){x, 52, x+65, 74}, small,
+              active == i ? panel_colour : muted, DT_CENTER);
+    }
+
+    if (!panel.settings.compact) {
+        wchar_t air[20], oil[20], temperature[20];
+        swprintf_s(air, _countof(air), L"%u.%u bar", panel.reading.air_tenths/10, panel.reading.air_tenths%10);
+        swprintf_s(oil, _countof(oil), L"%u bar", panel.reading.oil_bar);
+        swprintf_s(temperature, _countof(temperature), L"%u\x00b0" L"C", panel.reading.oil_celsius);
+        metric(dc, 14, L"AIR", air, panel.reading.air_tenths/120.0, green, small, value_font);
+        metric(dc, 125, L"HYDRAULIC OIL", oil, panel.reading.oil_bar/220.0, yellow, small, value_font);
+        metric(dc, 237, L"OIL TEMP", temperature, panel.reading.oil_celsius/100.0,
+               RGB(127, 181, 206), small, value_font);
+    }
+
+    int footer = 147 - (panel.settings.compact ? GAUGE_HEIGHT : 0);
+    if (panel.reading.payload_unit != PTO_PAYLOAD_UNAVAILABLE) {
+        wchar_t payload[48];
+        if (panel.reading.payload_unit == PTO_PAYLOAD_KG)
+            swprintf_s(payload, _countof(payload), L"%.2f t", (double)panel.reading.payload/1000.0);
+        else
+            swprintf_s(payload, _countof(payload), L"%.3f / %.1f m\x00b3",
+                       (double)panel.reading.payload, (double)TIPPER_CAPACITY_M3);
+        rounded(dc, 14, footer, 328, 35, 8, well, well);
+        label(dc, L"PAYLOAD", (RECT){24, footer+2, 110, footer+24}, small, muted, DT_LEFT);
+        label(dc, payload, (RECT){114, footer+2, 332, footer+24}, value_font, ink, DT_RIGHT | DT_END_ELLIPSIS);
+        if (panel.reading.payload_unit == PTO_PAYLOAD_CUBIC_METRES)
+            meter(dc, 24, footer+26, 308, 4, (double)panel.reading.payload/TIPPER_CAPACITY_M3, yellow);
+        footer += PAYLOAD_HEIGHT;
+    }
+    paint_bindings(dc, footer, small, value_font);
+}
+
+static void paint_panel(HWND window) {
+    RECT rect;
+    GetClientRect(window, &rect);
+    const int width = rect.right, height = rect.bottom;
+    HDC dc = CreateCompatibleDC(NULL);
+    BITMAPINFO info = {0};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void *pixels;
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, NULL, 0);
+    if (!dc || !bitmap) {
+        if (dc) DeleteDC(dc);
+        if (bitmap) DeleteObject(bitmap);
+        return;
+    }
+    HGDIOBJ old_bitmap = SelectObject(dc, bitmap);
+    HBRUSH key = CreateSolidBrush(transparent);
+    FillRect(dc, &rect, key);
+    DeleteObject(key);
+    SetMapMode(dc, MM_ANISOTROPIC);
+    SetWindowExtEx(dc, panel_width(), panel_height(), NULL);
+    SetViewportExtEx(dc, width, height, NULL);
+    SetBkMode(dc, TRANSPARENT);
+    HFONT strong = CreateFontW(-17, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                               0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    HFONT small = CreateFontW(-11, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    HFONT number = CreateFontW(-14, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                               0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+
+    HFONT large = CreateFontW(-27, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+    rounded(dc, 1, 1, panel_width()-2, panel_height()-2, 13, panel_colour, border);
+    if (panel.reading.cargo_only)
+        paint_loading(dc, small, large);
+    else
+        paint_controls(dc, strong, small, number, large);
+
+    SetMapMode(dc, MM_TEXT);
+    SIZE size = {width, height};
+    POINT start = {0, 0};
+    UpdateLayeredWindow(window, NULL, NULL, &size, dc, &start, transparent, NULL, ULW_COLORKEY);
+    SelectObject(dc, old_bitmap);
+    DeleteObject(strong);
+    DeleteObject(small);
+    DeleteObject(number);
+    DeleteObject(large);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
+
+static void position_panel(void) {
+    const BOOL current = panel.reading.cargo_only ? pto_panel_loading_is_current()
+                                                 : pto_panel_attachment_is_current();
+    if (!panel.visible || !current ||
+        GetForegroundWindow() != panel.owner || IsIconic(panel.owner)) {
+        if (IsWindowVisible(panel.window)) ShowWindow(panel.window, SW_HIDE);
+        return;
+    }
+    RECT client, rect;
+    POINT origin = {0, 0};
+    GetClientRect(panel.owner, &client);
+    ClientToScreen(panel.owner, &origin);
+    const UINT dpi = GetDpiForWindow(panel.owner);
+    const int logical_width = panel_width();
+    const int wanted = MulDiv(MulDiv(logical_width, panel.settings.scale, 100), (int)dpi, 96);
+    const int width = min(wanted, min(client.right, (int)(client.bottom * logical_width / panel_height())));
+    const int height = MulDiv(width, panel_height(), logical_width);
+    if (width < 140) {
+        ShowWindow(panel.window, SW_HIDE);
+        return;
+    }
+    const int gap_x = min(client.right-width, MulDiv(panel.settings.offset_x, (int)dpi, 96));
+    const int gap_y = min(client.bottom-height, MulDiv(panel.settings.offset_y, (int)dpi, 96));
+    const enum PtoCorner corner = panel.settings.corner;
+    const int x = origin.x + (corner == TOP_RIGHT || corner == BOTTOM_RIGHT ?
+                  client.right-width-gap_x : gap_x);
+    const int y = origin.y + (corner == BOTTOM_LEFT || corner == BOTTOM_RIGHT ?
+                  client.bottom-height-gap_y : gap_y);
+    GetWindowRect(panel.window, &rect);
+    if (!IsWindowVisible(panel.window) || rect.left != x || rect.top != y ||
+        rect.right-rect.left != width || rect.bottom-rect.top != height)
+        SetWindowPos(panel.window, HWND_TOP, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+static LRESULT CALLBACK panel_message(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    switch (message) {
+        case WM_PAINT: ValidateRect(window, NULL); return 0;
+        case WM_ERASEBKGND: return 1;
+        case WM_NCHITTEST: return HTTRANSPARENT;
+        case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+        case WM_TIMER: position_panel(); return 0;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+void pto_panel_update(HWND owner, const PtoReading *reading, BOOL visible,
+                      const PtoPanelSettings *settings, const PtoBindings *bindings) {
+    if (!panel.window) {
+        HINSTANCE module = GetModuleHandleW(NULL);
+        WNDCLASSW description = {0};
+        description.lpfnWndProc = panel_message;
+        description.hInstance = module;
+        description.lpszClassName = panel_class;
+        RegisterClassW(&description);
+        panel.window = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
+                        panel_class, L"Tipper hydraulic controls", WS_POPUP,
+                        0, 0, WIDTH, HEIGHT, owner, NULL, module, NULL);
+        if (!panel.window) return;
+        SetTimer(panel.window, 1, 120, NULL);
+    }
+    panel.owner = owner;
+    panel.reading = *reading;
+    panel.visible = visible;
+    panel.settings = *settings;
+    panel.bindings = *bindings;
+    position_panel();
+    if (IsWindowVisible(panel.window)) paint_panel(panel.window);
+}

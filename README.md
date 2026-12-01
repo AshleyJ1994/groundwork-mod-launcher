@@ -50,6 +50,20 @@ The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle
 
 For installation notes and compatibility, see [Groundwork Mods Preview 1](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/tag/mods-preview-1).
 
+### Groundwork PTO
+
+The power take-off (PTO) uses the tractor's engine to drive the tipper's hydraulic pump. Hitch the tipper and park. **Numpad 0** toggles the PTO. **Numpad 8** raises the bed, **Numpad 5** holds it at the current angle, **Numpad 2** lowers it, and **Numpad 9** shows or hides the panel. The staged ram and tailgate follow the bed. Engine revs adjust while the PTO is engaged.
+
+The [configurable PTO package](downloads/groundwork-pto-configurable.gwsmod?raw=1) works with a launcher built from the current source. Choose the Full or Compact layout, scale the panel from 65% to 160%, and position it from any corner with adjustable X and Y offsets. Key bindings and engine RPM targets are editable too. [Configuration guide](docs/INSTALLING-MODS.md#configure-the-pto-panel)
+
+**Full layout**
+
+<img src="docs/mod-screenshots/groundwork-pto-full.png" alt="Full PTO panel showing the bed angle, air pressure, hydraulic pressure, oil temperature and five Numpad controls" width="356">
+
+**Compact layout**
+
+<img src="docs/mod-screenshots/groundwork-pto-compact.png" alt="Compact PTO panel showing the bed held at 28.6 degrees and all five Numpad controls" width="356">
+
 ## Download starter packages
 
 | Category | Download | What to try |
