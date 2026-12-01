@@ -600,20 +600,21 @@ namespace GroundworkLauncher {
     }
 
 
-    internal sealed class Launcher : Form {
-        static readonly Color Ink = Color.FromArgb(236, 237, 232), Fade = Color.FromArgb(166, 176, 166),
-            BaseColor = Color.FromArgb(20, 25, 23), Sidebar = Color.FromArgb(27, 34, 30),
-            PanelColor = Color.FromArgb(34, 42, 37), Line = Color.FromArgb(49, 62, 54),
-            Gold = Color.FromArgb(249, 194, 92), Green = Color.FromArgb(176, 209, 160);
+    internal sealed partial class Launcher : Form {
+        static readonly Color Ink = Color.FromArgb(238, 240, 243), Fade = Color.FromArgb(174, 184, 196),
+            BaseColor = Color.FromArgb(20, 24, 31), Sidebar = Color.FromArgb(26, 31, 40),
+            PanelColor = Color.FromArgb(32, 39, 50), Line = Color.FromArgb(52, 61, 74),
+            Selection = Color.FromArgb(60, 70, 84),
+            Gold = Color.FromArgb(252, 188, 76), Green = Color.FromArgb(140, 222, 177);
         readonly Store store;
         Settings settings;
         string category = "All mods";
         readonly Dictionary<string, Button> navigation = new Dictionary<string, Button>();
         DataGridView grid;
         Button launch, import, toggle, tool, configure, openMods, refreshMods, issuesButton, session;
-        Label title, subtitle, detailTitle, detailKind, detailBody, detailStatus, footer, inventory;
+        Label title, subtitle, detailTitle, detailKind, detailBody, detailStatus, footer;
         List<string> issues = new List<string>();
-        PictureBox preview;
+        CoverImage preview;
         bool busy, refreshing;
         Mod Selected {
             get { return grid.CurrentRow == null ? null : grid.CurrentRow.Tag as Mod; }
@@ -627,14 +628,14 @@ namespace GroundworkLauncher {
             SuspendLayout();
             Text = "Groundwork Mod Launcher";
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(930, 610);
-            Size = new Size(1200, 750);
+            MinimumSize = new Size(1040, 690);
+            Size = new Size(1280, 815);
             BackColor = BaseColor; ForeColor = Ink;
             Font = new Font("Segoe UI", 10f);
             AutoScaleMode = AutoScaleMode.Dpi;
             Build();
             ShowCategory("All mods");
-            if (startupMessage != "") footer.Text = startupMessage;
+            footer.Text = startupMessage == "" ? "Mod library ready." : startupMessage;
             ResumeLayout(true);
             Shown += async delegate { await RefreshLibrary(true); };
         }
@@ -648,171 +649,10 @@ namespace GroundworkLauncher {
                 Padding = new Padding(13, 0, 13, 0), FlatStyle = FlatStyle.Flat,
                 BackColor = primary ? Gold : Line, ForeColor = primary ? BaseColor : Ink,
                 Font = new Font("Segoe UI Semibold", 10f), Margin = new Padding(0, 0, 8, 0) };
+            b.MinimumSize = new Size(0, 31);
             b.FlatAppearance.BorderSize = 0;
-            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(255, 213, 135) : Color.FromArgb(61, 76, 67);
+            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(255, 213, 135) : Selection;
             return b;
-        }
-        void Build() {
-            var frame = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0),
-                ColumnCount = 2, RowCount = 1, BackColor = BaseColor };
-            frame.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 233));
-            frame.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            Controls.Add(frame);
-            var rail = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0),
-                Padding = new Padding(17, 19, 17, 18), BackColor = Sidebar, ColumnCount = 1, RowCount = 3 };
-            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 107));
-            rail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-            frame.Controls.Add(rail, 0, 0);
-            var brand = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
-                WrapContents = false, Margin = Padding.Empty };
-            var mark = new Panel { Width = 37, Height = 34, Margin = new Padding(0, 0, 0, 7), BackColor = Gold };
-            mark.Paint += delegate(object sender, PaintEventArgs e) {
-                using (var pen = new Pen(BaseColor, 3)) {
-                    e.Graphics.DrawLines(pen, new [] { new Point(7,23), new Point(13,13), new Point(19,19), new Point(28,9) });
-                    e.Graphics.DrawLine(pen, 7, 28, 29, 28);
-                }
-            };
-            brand.Controls.Add(mark);
-            brand.Controls.Add(TextLabel("GROUNDWORK", 13, Ink, FontStyle.Bold));
-            brand.Controls.Add(TextLabel("Mod Launcher", 10, Fade));
-            rail.Controls.Add(brand, 0, 0);
-            var menu = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
-                WrapContents = false, Margin = Padding.Empty, AutoScroll = true };
-            foreach (string entry in new [] {"All mods"}.Concat(Store.Categories)) {
-                string value = entry;
-                var nav = Action(entry);
-                nav.AutoSize = false; nav.Size = new Size(197, 41); nav.TextAlign = ContentAlignment.MiddleLeft;
-                nav.Padding = new Padding(12, 0, 4, 0);
-                nav.Margin = new Padding(0, 0, 0, 5);
-                nav.Click += delegate { ShowCategory(value); };
-                menu.Controls.Add(nav); navigation[value] = nav;
-            }
-            rail.Controls.Add(menu, 0, 1);
-            configure = Action("Settings");
-            configure.AutoSize = false; configure.Dock = DockStyle.Fill;
-            configure.Margin = new Padding(0, 8, 0, 0);
-            configure.Click += delegate { OpenSettings(); };
-            rail.Controls.Add(configure, 0, 2);
-
-            var content = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1,
-                Padding = new Padding(25, 21, 25, 17), Margin = Padding.Empty };
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 106));
-            content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            content.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-            frame.Controls.Add(content, 1, 0);
-            var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3,
-                Margin = Padding.Empty };
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-            heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
-            heading.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            title = TextLabel("", 25, Ink, FontStyle.Bold);
-            subtitle = TextLabel("", 10, Fade);
-            heading.Controls.Add(title, 0, 0); heading.Controls.Add(subtitle, 0, 1);
-            import = Action("Import mods…"); import.Anchor = AnchorStyles.Right | AnchorStyles.Top;
-            import.Click += async delegate { await ImportMods(); };
-            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false,
-                Margin = Padding.Empty, FlowDirection = FlowDirection.LeftToRight };
-            openMods = Action("Open Mods");
-            openMods.Click += delegate {
-                try { Process.Start("explorer.exe", "\"" + store.EnsureModsFolder(settings) + "\""); }
-                catch (Exception error) { footer.Text = error.Message; }
-            };
-            refreshMods = Action("Refresh");
-            refreshMods.Click += async delegate { await RefreshLibrary(false); };
-            actions.Controls.AddRange(new Control[] { openMods, refreshMods, import });
-            heading.Controls.Add(actions, 1, 0);
-            inventory = TextLabel("", 10, Green, FontStyle.Bold);
-            inventory.AccessibleName = "Installed mods and status counts";
-            heading.Controls.Add(inventory, 0, 2);
-            heading.SetColumnSpan(inventory, 2);
-            issuesButton = new Button { Text = "Folder issues", AutoSize = true, ForeColor = Gold,
-                FlatStyle = FlatStyle.Flat, Visible = false, Anchor = AnchorStyles.Top | AnchorStyles.Right };
-            issuesButton.FlatAppearance.BorderSize = 0;
-            issuesButton.Click += delegate { ShowMessages("Mods folder issues", issues); };
-            heading.Controls.Add(issuesButton, 1, 1);
-            content.Controls.Add(heading, 0, 0);
-
-            var work = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2,
-                RowCount = 1, Margin = Padding.Empty };
-            work.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            work.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 275));
-            content.Controls.Add(work, 0, 1);
-            grid = new DataGridView { Dock = DockStyle.Fill, BackgroundColor = PanelColor, BorderStyle = BorderStyle.None,
-                GridColor = Line, CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
-                EnableHeadersVisualStyles = false, ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
-                AllowUserToAddRows = false, AllowUserToDeleteRows = false,
-                AllowUserToResizeRows = false, AllowUserToResizeColumns = false, ReadOnly = true,
-                RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                MultiSelect = false, Margin = new Padding(0, 0, 15, 0), AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-                AccessibleName = "Mod packages" };
-            grid.RowTemplate.Height = 44;
-            grid.ColumnHeadersHeight = 37;
-            grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle { BackColor = Sidebar, ForeColor = Fade,
-                Font = new Font("Segoe UI Semibold", 10f), Padding = new Padding(8, 0, 0, 0) };
-            grid.DefaultCellStyle = new DataGridViewCellStyle { BackColor = PanelColor, ForeColor = Ink,
-                SelectionBackColor = Color.FromArgb(55, 73, 61), SelectionForeColor = Ink, Padding = new Padding(8, 0, 0, 0) };
-            grid.Columns.Add("name", "Mod");
-            grid.Columns.Add("category", "Category");
-            grid.Columns.Add("status", "Status");
-            grid.Columns[0].FillWeight = 127; grid.Columns[1].FillWeight = 99; grid.Columns[2].FillWeight = 74;
-            foreach (DataGridViewColumn col in grid.Columns) col.SortMode = DataGridViewColumnSortMode.NotSortable;
-            grid.SelectionChanged += delegate { if (!refreshing) ShowDetail(); };
-            grid.KeyDown += delegate(object sender, KeyEventArgs e) {
-                if (e.KeyCode == Keys.Space) { Toggle(); e.SuppressKeyPress = true; }
-            };
-            work.Controls.Add(grid, 0, 0);
-            var details = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty,
-                Padding = new Padding(15), FlowDirection = FlowDirection.TopDown, WrapContents = false,
-                BackColor = PanelColor, AutoScroll = true };
-            preview = new PictureBox { Size = new Size(241, 146), SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = Sidebar, Margin = new Padding(0, 0, 0, 12) };
-            details.Controls.Add(preview);
-            detailKind = TextLabel("", 9, Green, FontStyle.Bold);
-            detailTitle = TextLabel("", 16, Ink, FontStyle.Bold);
-            detailStatus = TextLabel("", 10, Gold);
-            detailBody = TextLabel("", 10, Fade);
-            foreach (var label in new [] {detailKind, detailTitle, detailStatus, detailBody}) {
-                label.MaximumSize = new Size(240, 0); label.Margin = new Padding(0, 0, 0, 10);
-                details.Controls.Add(label);
-            }
-            toggle = Action("Enable"); toggle.Click += delegate { Toggle(); };
-            tool = Action("Show package"); tool.Click += delegate { OpenSelected(); };
-            details.Controls.Add(toggle); details.Controls.Add(tool);
-            toggle.Margin = new Padding(0, 2, 0, 7);
-            work.Controls.Add(details, 1, 0);
-
-            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 11, 0, 0),
-                ColumnCount = 3, RowCount = 1 };
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            footer = new Label { Dock = DockStyle.Fill, ForeColor = Fade, AutoEllipsis = true,
-                TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty };
-            session = Action("Session mods");
-            session.AccessibleName = "Inspect the selected game session mods";
-            session.Anchor = AnchorStyles.Right;
-            session.Click += delegate {
-                if (MapMode) {
-                    try {
-                        bool legacy, withVehicles, cancelled;
-                        string difficulty;
-                        PickMap(settings.Mods.Where(m => m.Enabled && m.Category == "Maps").ToList(),
-                            settings.Mods.Where(m => m.Enabled && !String.IsNullOrEmpty(m.MapTarget)).ToList(),
-                            SessionVehicles(), out legacy, out withVehicles, out difficulty, out cancelled, true);
-                    } catch (Exception error) { ShowMessages("Could not inspect session", new [] {error.Message}); }
-                    return;
-                }
-                ShowVehicleSession();
-            };
-            session.Margin = new Padding(10, 0, 17, 0);
-            launch = Action("Launch game", true);
-            launch.Margin = Padding.Empty; launch.Anchor = AnchorStyles.Right;
-            launch.Click += async delegate { await Launch(); };
-            bottom.Controls.Add(footer, 0, 0); bottom.Controls.Add(session, 1, 0); bottom.Controls.Add(launch, 2, 0);
-            content.Controls.Add(bottom, 0, 2);
         }
         void ShowVehicleSession() {
             var selected = SessionVehicles();
@@ -868,8 +708,7 @@ namespace GroundworkLauncher {
             }
         }
         bool MapMode {
-            get { return category == "Maps" || MapPlacements.Categories.Contains(category) ||
-                    (category == "All mods" && Selected != null && WorldMod(Selected)); }
+            get { return launchTarget.SelectedIndex == 1; }
         }
         static string Capability(string category) {
             switch (category) {
@@ -879,80 +718,107 @@ namespace GroundworkLauncher {
                 case "Items": return "Enable packages that place stock items on a target map.";
                 case "Production Facilities": return "Enable packages that place native trommels and conveyors on a target map.";
                 case "Prefabs": return "Enable packages that place stock prefab assets on a target map.";
-                default: return "Manage your library and choose what to launch.";
+                default: return "Manage the packages installed in your Mods folder.";
             }
         }
         void ShowCategory(string value) {
             category = value;
             foreach (var item in navigation) {
-                item.Value.BackColor = item.Key == category ? Gold : Sidebar;
-                item.Value.ForeColor = item.Key == category ? BaseColor : Ink;
+                item.Value.BackColor = item.Key == category ? Line : Sidebar;
+                item.Value.ForeColor = item.Key == category ? Gold : Ink;
             }
-            title.Text = value;
+            title.Text = value == "All mods" ? "Mod library" : value;
             subtitle.Text = Capability(value);
             RefreshRows();
         }
         void RefreshRows() {
             var last = Selected;
+            string query = search.Text.Trim();
+            int filter = libraryFilter.SelectedIndex;
             refreshing = true;
             grid.Rows.Clear();
             foreach (var mod in settings.Mods.Where(m => category == "All mods" || m.Category == category)
-                     .OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase)) {
-                int row = grid.Rows.Add(mod.Name, mod.Category, InGame(mod) ? (mod.Enabled ? "Enabled" : "Disabled") :
+                    .Where(m => query.Length == 0 || m.Name.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
+                        m.Category.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                    .Where(m => filter == 0 || (filter == 1 && InGame(m) && m.Enabled) ||
+                        (filter == 2 && InGame(m) && !m.Enabled) || (filter == 3 && !InGame(m)))
+                    .OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase)) {
+                int index = grid.Rows.Add(InGame(mod) ? (mod.Enabled ? CheckState.Checked : CheckState.Unchecked) :
+                    CheckState.Indeterminate, mod.Name, mod.Category, InGame(mod) ? (mod.Enabled ? "Enabled" : "Disabled") :
                     RunnableTool(mod) ? "On demand" : "Stored");
-                grid.Rows[row].Tag = mod;
-                grid.Rows[row].Cells[2].Style.ForeColor = mod.Enabled ? Green : Fade;
-                if (last != null && last.Id == mod.Id && last.Category == mod.Category) grid.CurrentCell = grid.Rows[row].Cells[0];
+                var row = grid.Rows[index];
+                row.Tag = mod;
+                row.Cells["name"].ToolTipText = mod.Name;
+                row.Cells["category"].ToolTipText = mod.Category;
+                row.Cells["status"].Style.ForeColor = mod.Enabled ? Green : Fade;
+                if (last != null && last.Id == mod.Id && last.Category == mod.Category) grid.CurrentCell = row.Cells["name"];
             }
+            if (grid.CurrentCell == null && grid.Rows.Count > 0) grid.CurrentCell = grid.Rows[0].Cells["name"];
             refreshing = false;
+            resultCount.Text = grid.Rows.Count + (grid.Rows.Count == 1 ? " package" : " packages");
+            emptyLibrary.Text = query.Length > 0 || filter != 0 ? "No packages match these filters." :
+                "No packages in this category. Use Import mods to add one.";
+            grid.Visible = grid.Rows.Count > 0;
+            emptyLibrary.Visible = !grid.Visible;
             ShowDetail();
         }
         void ShowDetail() {
             var mod = Selected;
-            detailTitle.Text = mod == null ? "No packages here" : mod.Name;
-            detailKind.Text = mod == null ? "" : mod.Category;
+            detailTitle.Text = mod == null ? "No package selected" : mod.Name;
+            detailKind.Text = mod == null ? "Package details" : mod.Category;
             detailStatus.Text = mod == null ? "" : InGame(mod) ? (mod.Enabled ? "Enabled for launch" : "Disabled")
                 : mod.Category == "Scripts / Tools" ? "On-demand tools and files" : "Library only";
-            detailBody.Text = Capability(category == "All mods" && mod != null ? mod.Category : category);
+            detailBody.Text = mod == null ? "" :
+                mod.Id == "volvo-l120h" ? "Articulated wheel loader with a 9 m³ bucket." :
+                mod.Id == "uk-aggregate-tipper" ? "15.5 m³ tipper trailer with staged PTO tipping." : Capability(mod.Category);
             if (mod != null && !String.IsNullOrEmpty(mod.MapTarget))
                 detailBody.Text += "\r\n\r\nTarget map: " + mod.MapTarget;
             if (mod != null && mod.RuntimeRole == "aggregate-tipper-pto")
                 detailBody.Text = "Required by the UK Aggregate Tipper. Enable it for shared vehicle sessions.";
             if (mod != null && (mod.Requires ?? new string[0]).Contains("groundwork-pto")) {
                 var dependency = Pto();
-                detailBody.Text += "\r\n\r\nRequires Groundwork PTO: " +
+                detailBody.Text += "\r\nRequires Groundwork PTO: " +
                     (dependency == null ? "missing" : dependency.Enabled ? "enabled" : "disabled");
             }
-            string art = mod != null && mod.Id == "volvo-l120h" && mod.Category == "Vehicles"
-                ? Path.Combine(store.Project, "rea-backends", "Per-machine-playtest", "Volvo L120H Dealer.png") : "";
-            if (!String.Equals(preview.Tag as string, art, StringComparison.Ordinal)) {
-                var old = preview.Image; preview.Image = null;
-                if (old != null) old.Dispose();
-                if (File.Exists(art)) {
-                    try { using (var image = Image.FromFile(art)) preview.Image = new Bitmap(image); }
-                    catch (ArgumentException) { }
-                }
-                preview.Tag = art;
-            }
-            preview.Visible = preview.Image != null;
+            UpdateImage(mod);
             toggle.Visible = mod != null && InGame(mod);
             toggle.Text = mod != null && mod.Enabled ? "Disable" : "Enable";
             bool runnable = mod != null && RunnableTool(mod);
             tool.Visible = mod != null;
             tool.Text = runnable ? (Path.GetExtension(mod.File).Equals(".exe", StringComparison.OrdinalIgnoreCase) ? "Run tool" : "Run script")
-                : "Show package";
+                : "Show file";
             bool maps = MapMode;
-            int enabled = settings.Mods.Count(m => m.Enabled && (maps ? WorldMod(m) : m.Category == "Vehicles"));
-            launch.Text = maps ? "Launch map game" : enabled > 0 ? "Launch game" : "Launch stock game";
-            int selected = maps ? enabled : SessionVehicles().Count;
-            session.Text = maps ? "Session mods" : "Session mods (" + selected + ")";
-            session.Enabled = !busy;
-            launch.Enabled = !busy && (!maps || enabled != 0);
+            var vehicles = SessionVehicles();
+            int enabledMaps = settings.Mods.Count(m => m.Enabled && WorldMod(m));
+            launch.Text = maps ? "Choose map…" : vehicles.Count > 0 ? "Launch game" : "Launch stock";
+            session.Text = maps ? "Review maps" : "Review mods";
+            session.Enabled = !busy && (maps ? enabledMaps > 0 : vehicles.Count > 0);
+            launch.Enabled = !busy && (!maps || enabledMaps > 0);
+            launchTarget.Enabled = !busy;
+            sessionPackages.BeginUpdate();
+            sessionPackages.Items.Clear();
+            if (maps) {
+                sessionHint.Text = "Choose a map to review its exact packages.";
+                sessionPackages.Items.AddRange(settings.Mods.Where(m => m.Enabled && m.Category == "Maps")
+                    .OrderBy(m => m.Name).Select(m => m.Name).ToArray());
+                if (sessionPackages.Items.Count == 0)
+                    sessionPackages.Items.Add(enabledMaps == 0 ? "No enabled maps or placements" : "Stock map placements");
+            } else {
+                sessionHint.Text = vehicles.Count == 0 ? "Steam save profile" :
+                    "Slot " + settings.Slot + "  ·  " + vehicles.Count + (vehicles.Count == 1 ? " package" : " packages");
+                sessionPackages.Items.AddRange(vehicles.OrderBy(m => m.Category == "Vehicles" ? 0 : 1)
+                    .ThenBy(m => m.Name).Select(DescribeMod).ToArray());
+                if (vehicles.Count == 0) sessionPackages.Items.Add("No mods selected");
+                if (vehicles.Any(RequiresPto) && !vehicles.Contains(Pto())) sessionPackages.Items.Add("Groundwork PTO required");
+            }
+            sessionPackages.EndUpdate();
             int installed = settings.Mods.Count;
             int active = settings.Mods.Count(m => InGame(m) && m.Enabled);
             int disabled = settings.Mods.Count(m => InGame(m) && !m.Enabled);
-            inventory.Text = installed + " installed  ·  " + active + " enabled  ·  " + disabled + " disabled  ·  " +
-                (installed - active - disabled) + " on demand or stored";
+            summaryValues[0].Text = installed.ToString();
+            summaryValues[1].Text = active.ToString();
+            summaryValues[2].Text = disabled.ToString();
+            summaryValues[3].Text = (installed - active - disabled).ToString();
             issuesButton.Visible = issues.Count > 0;
             issuesButton.Text = issues.Count + (issues.Count == 1 ? " folder issue" : " folder issues");
             toggle.Enabled = tool.Enabled = import.Enabled = configure.Enabled =
@@ -975,8 +841,8 @@ namespace GroundworkLauncher {
         static bool RequiresPto(Mod mod) {
             return (mod.Requires ?? new string[0]).Contains("groundwork-pto");
         }
-        void Toggle() {
-            var mod = Selected;
+        void Toggle(Mod mod = null) {
+            mod = mod ?? Selected;
             if (busy || mod == null || !InGame(mod)) return;
             bool enable = !mod.Enabled;
             var dependency = Pto();

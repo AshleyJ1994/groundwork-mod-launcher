@@ -28,7 +28,7 @@ Keep packages as files at the top level of `Mods`. The launcher scans that direc
 
 1. Locate your own Windows Groundwork Simulator 0.1.4.7 backup. Keep it in a separate folder outside your regular Steam game directory. You can name it anything. For example, `C:\Games\Groundwork 0.1.4.7` should directly contain `game.exe` and `assets\assets.pak`.
 2. Download and extract [Menu Map Selector v0.3.2](https://github.com/Set5dot0/groundwork-simulator-mods/releases/tag/menu-map-selector-v0.3.2) by SetAName. Copy `menu-patch-data.json` and `menu-payload.bin` from its `builds/0.1.4.7` folder into `NativeLauncher/MapPatch` beside the launcher. The launcher applies these files to a private game session.
-3. Open launcher **Settings**, select **Browse** beside **Map game folder (0.1.4.7)**, pick the folder from step 1, and save. Import a map, then choose **Launch map game**, open the legacy map menu and select the map in **New Game**.
+3. Open launcher **Settings**, select **Browse** beside **Map game folder (0.1.4.7)**, pick the folder from step 1, and save. Import a map, then set **Next session** to **Map game**, select **Choose map**, open the legacy map menu and select the map in **New Game**.
 
 Leave the legacy folder blank if you only use Steam 0.1.4.8. The launcher does not download earlier game builds.
 
@@ -37,19 +37,19 @@ Leave the legacy folder blank if you only use Steam 0.1.4.8. The launcher does n
 - **Import mods** validates and copies the selected files. Passing packages appear in their manifest categories. A newly imported game package is enabled. An update with the same category and mod ID keeps the saved enable setting.
 - **Open Mods** opens the configured folder. Drop a package there and press **Refresh** to discover it. A newly discovered game package starts disabled. A tool appears as **On demand** and runs only when you select it and choose **Run script** or **Run tool**.
 - **Disable** keeps the package installed and excludes it from future sessions. Removal from the library means moving the file out of `Mods` and pressing **Refresh**.
-- The header reports valid installed entries, enabled and disabled game packages, and on-demand or stored files. **Folder issues** lists files with invalid contents or duplicate IDs. To update a duplicate, import the preferred file. The accepted version can be checked with **Show package**.
+- The header reports valid installed entries, enabled and disabled game packages, and on-demand or stored files. **Folder issues** lists files with invalid contents or duplicate IDs. To update a duplicate, import the preferred file. Use **Show file** to locate the accepted package. Search works across the current category and can be combined with a status filter.
 - On upgrade, registered legacy mods are copied into the configured `Mods` folder. The enabled setting is carried across. The old packages stay in place. Changing the configured game folder copies the registered library to the new installation.
 
 ## Choose the right game session
 
 - **Vehicles** → **Launch game** opens the shared vehicle session and its configured slot. Open the Field Journal, choose **Machine Dealer**, and look for the name from the mod manifest. For the starter, buy **Starter Loader**, then use **Tab** to cycle to the delivered vehicle.
-- **Maps** → **Launch map game** shows the enabled maps. Select **Starter Worksite** and launch. The launcher reuses the same local save for each map and placement combination.
-- **Items**, **Production Facilities** and **Prefabs** → enable the desired placement packages and use **Launch map game**. Select **MAIN MAP v2** with the three enabled packages to test the placement starters. Each placement package declares its target map. The Starter Worksite is a separate custom map.
-- **Launch stock game** is available in the vehicle view when the enabled vehicle count is zero. Stock Steam launch is also available independently from Steam.
+- Set **Next session** to **Map game**, then use **Choose map** to see the enabled maps. Select **Starter Worksite** and launch. The launcher reuses the same local save for each map and placement combination.
+- **Items**, **Production Facilities** and **Prefabs** → enable the desired placement packages and use **Choose map** in **Map game** mode. Select **Stock map** with the three enabled packages to test the placement starters. Each placement package declares its target map. The Starter Worksite is a separate custom map.
+- **Launch stock** is available in **Vehicle / stock game** mode when the enabled vehicle count is zero. Stock Steam launch is also available independently from Steam.
 
 For stock WL-19 plus Volvo, enable the Volvo package alone in **Vehicles** and open the shared vehicle session. The stock WL-19 remains in the game and in the dealer. The Volvo L120H has its own offer. The Starter Loader package is optional for vehicle authors.
 
-**Session mods** lists the packages selected for the next vehicle launch, including required PTO. The map picker updates its package list when you switch maps or toggle vehicle mods. Disabling a mod leaves its package installed.
+**Next session** lists the packages selected for the next vehicle launch, including required PTO. Use its mode selector to switch to map sessions independently of the category you are browsing. The map picker updates its package list when you switch maps or toggle vehicle mods. Use the checkbox in a package row or press **Space** to enable or disable it. Disabled packages stay installed. Select a mod to see its dealer image when available. **Full image** opens the preview and can switch to an in-game screenshot where supplied.
 
 Current map sessions use a separate save profile for each map, placement and vehicle combination. Re-enable the original selection to reopen its save. Use **Open legacy 0.1.4.7 map menu** to access legacy map slots.
 
