@@ -42,7 +42,7 @@ The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle
 
   <img src="docs/mod-screenshots/volvo-l120h.jpg" alt="Volvo L120H with its bucket raised beside the haul road in Groundwork Simulator" width="680">
 
-- [UK Aggregate Tipper](downloads/uk-aggregate-tipper.gwsmod?raw=1) and its required [Groundwork PTO](downloads/groundwork-pto.gwsmod?raw=1). Import both with the current launcher for Steam 0.1.4.8. The [standalone ZIP](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/UK-Aggregate-Tipper.zip) remains available for legacy standalone saves.
+- [UK Aggregate Tipper v2](downloads/uk-aggregate-tipper.gwsmod?raw=1) and its required [Groundwork PTO](downloads/groundwork-pto.gwsmod?raw=1). Import both with the current launcher for Steam 0.1.4.8. The [standalone ZIP](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/UK-Aggregate-Tipper-v2.zip) remains available for legacy standalone saves.
 
   <img src="docs/mod-screenshots/uk-aggregate-tipper.jpg" alt="UK Aggregate Tipper hitched to a truck with its tipper bed raised in Groundwork Simulator" width="680">
 
