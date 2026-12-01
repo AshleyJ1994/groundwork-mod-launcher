@@ -46,6 +46,8 @@ The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle
 
   <img src="docs/mod-screenshots/uk-aggregate-tipper.jpg" alt="UK Aggregate Tipper hitched to a truck with its tipper bed raised in Groundwork Simulator" width="680">
 
+  **Multiplayer development update.** A local host-and-guest PTO test passed. The simulated guest received the correct bed position while raising, holding and lowering, and caught up after reconnecting. Two trailers kept independent state. Steam co-op integration and in-game multiplayer testing are still pending.
+
 For installation notes and compatibility, see [Groundwork Mods Preview 1](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/tag/mods-preview-1).
 
 ## Download starter packages
