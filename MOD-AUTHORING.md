@@ -2,6 +2,57 @@
 
 [Download and import a starter package for any category](README.md#download-starter-packages).
 
+## Developer tools
+
+Run these examples from the repository root with Python 3.14. The packager uses the standard library. Omit `-o` to check packager inputs without writing anything. Use `--help` on any command for its inputs and flags.
+
+```powershell
+python tools/modkit.py requirements vehicle
+python tools/modkit.py pack-vehicle loader.glb --name "My Loader" --id my-loader --thumbnail thumbnail.png --audio audio -o my-loader.gwsvehicle
+python tools/modkit.py pack-map map-export-folder -o my-quarry.groundwork-simulator-map
+python tools/modkit.py pack-mod manifest.json -o my-placements.gwsmod
+python tools/modkit.py check my-loader.gwsvehicle my-quarry.groundwork-simulator-map my-placements.gwsmod
+```
+
+Build a tool archive with a Scripts / Tools manifest and repeat `--file` for each payload. The launcher stores the archive. Import runnable scripts directly to launch them. Use `requirements map`, `requirements placement` or `requirements tool` to see the other input checklists.
+
+The map command accepts a valid ZIP export or an extracted export folder. It preserves the ZIP bytes when copying an archive. For a folder, it checks every declared file and the terrain layer sizes, then hashes the assembled package in archive order. Keep a full map export as your starting point. When making a new map from a template, update its identity in both JSON files.
+
+### Convert source assets
+
+Use Blender 5.2 for BLEND, FBX, OBJ or glTF input. Prepare the 14 named mesh roots with their intended pivots first. The converter embeds the model and orders the nodes for WL-19. GLB input can be normalised without Blender. The WL-19 supplies the physical joints and controls in-game.
+
+```powershell
+python tools/convert_assets.py model loader.blend loader.glb --blender "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe"
+python tools/convert_assets.py model loader-export.glb loader.glb
+```
+
+Install Pillow 12.1 or later for thumbnails and greyscale heightmaps. Use FFmpeg on PATH, or pass its location with `--ffmpeg`, for local recordings such as MP3, FLAC, OGG and WAV. The audio converter writes mono PCM16 at 48 kHz under a supported clip name. Create the output directory before converting.
+
+```powershell
+python -m pip install "Pillow>=12.1"
+python tools/convert_assets.py thumbnail preview.jpg thumbnail.png
+python tools/convert_assets.py audio hydraulic-recording.flac audio/Hydraulic_lift.wav
+python tools/convert_assets.py height terrain.png base-height.f32 --points-x 129 --points-z 129 --minimum -4 --maximum 32
+```
+
+Height input must match the map's point grid. Use 8-bit or 16-bit greyscale and give the elevations for black and white in metres. The converter writes little-endian floats in image row order. Use `--flip-z` to reverse the rows. Place the result into the matching layer of an extracted export. To start both base and runtime terrain at the same elevation, copy the result to both height entries before repacking.
+
+### Convert spreadsheet placements
+
+Export UTF-8 CSV from your spreadsheet with `asset_id,x,y,z` as the header. Optional columns are `label`, `heading` in radians, and `scale` for Prefabs.
+
+```csv
+asset_id,x,y,z,label
+village-house,12,0,18,Site cabin
+```
+
+```powershell
+python tools/modkit.py pack-placements cabins.csv --category Prefabs --target main-map-v2 --id site-cabins --name "Site Cabins" -o site-cabins.gwsmod
+```
+
+The checker validates package structure and checksums. Confirm prefab availability, map coordinates, model pivots and gameplay in the target map and runtime.
+
 ## File formats at a glance
 
 | Category | Import format | Required contents |

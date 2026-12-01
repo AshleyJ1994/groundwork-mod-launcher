@@ -26,7 +26,7 @@ The library shows installed, enabled, disabled and on-demand or stored counts. *
 
 ## Author a mod
 
-The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle node names and order, and supported asset IDs for every category.
+The [developer tools](MOD-AUTHORING.md#developer-tools) convert source models, images, heightmaps and audio, package mods, and check archives before import. The [format reference](MOD-AUTHORING.md#file-formats-at-a-glance) lists the required files, vehicle nodes and supported asset IDs.
 
 ## Download mods
 

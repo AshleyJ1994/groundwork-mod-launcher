@@ -271,9 +271,8 @@ def _thumbnail(data):
     return data
 
 
-def pack_vehicle(output_path, name, model_path, *, mod_id, runtime="wl19", audio_dir=None, thumbnail_path=None):
-    """Validate and create a new .gwsvehicle archive. Existing files are never overwritten."""
-    destination = _package_path(output_path)
+def vehicle_payloads(name, model_path, *, mod_id, runtime="wl19", audio_dir=None, thumbnail_path=None):
+    """Validate authoring inputs and assemble the files for a vehicle archive."""
     _metadata(name, mod_id, runtime)
     model = _bounded_file(model_path, MAX_MODEL)
     _model_layout(model)
@@ -285,15 +284,23 @@ def pack_vehicle(output_path, name, model_path, *, mod_id, runtime="wl19", audio
     if artwork is not None:
         manifest["thumbnail"] = _entry(THUMBNAIL_PATH, artwork)
     encoded = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    files = {MANIFEST_PATH: encoded, MODEL_PATH: model}
+    if artwork is not None:
+        files[THUMBNAIL_PATH] = artwork
+    files.update({f"audio/{source}": data for source, data in audio.items()})
+    return files
+
+
+def pack_vehicle(output_path, name, model_path, *, mod_id, runtime="wl19", audio_dir=None, thumbnail_path=None):
+    """Validate and create a new .gwsvehicle archive. Existing files are never overwritten."""
+    destination = _package_path(output_path)
+    files = vehicle_payloads(name, model_path, mod_id=mod_id, runtime=runtime,
+                             audio_dir=audio_dir, thumbnail_path=thumbnail_path)
     stream = destination.open("xb")
     try:
         with stream, zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=4, allowZip64=False) as archive:
-            archive.writestr(MANIFEST_PATH, encoded)
-            archive.writestr(MODEL_PATH, model)
-            if artwork is not None:
-                archive.writestr(THUMBNAIL_PATH, artwork)
-            for source, data in audio.items():
-                archive.writestr(f"audio/{source}", data)
+            for path, data in files.items():
+                archive.writestr(path, data)
     except BaseException:
         destination.unlink(missing_ok=True)
         raise
