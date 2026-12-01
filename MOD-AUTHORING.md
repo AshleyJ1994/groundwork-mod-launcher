@@ -2,6 +2,25 @@
 
 [Download and import a starter package for any category](README.md#download-starter-packages).
 
+## Contents
+
+- [Developer tools](#developer-tools)
+  - [Convert source assets](#convert-source-assets)
+  - [Convert spreadsheet placements](#convert-spreadsheet-placements)
+- [File formats at a glance](#file-formats-at-a-glance)
+- [Vehicles](#vehicles)
+  - [Vehicle archive layout](#archive-layout)
+  - [Model export](#model-export)
+  - [Native package dependency example](#native-package-dependency-example)
+- [Maps](#maps)
+  - [Map archive layout](#archive-layout-1)
+- [Items, Production Facilities and Prefabs](#items-production-facilities-and-prefabs)
+  - [Complete package example](#complete-package-example)
+- [Scripts / Tools](#scripts--tools)
+- [Author and validate a release](#author-and-validate-a-release)
+  - [Validate a vehicle from the command line](#validate-a-vehicle-from-the-command-line)
+  - [Check a custom map in-game](#check-a-custom-map-in-game)
+
 ## Developer tools
 
 Run these examples from the repository root with Python 3.14. The packager uses the standard library. Omit `-o` to check packager inputs without writing anything. Use `--help` on any command for its inputs and flags.
