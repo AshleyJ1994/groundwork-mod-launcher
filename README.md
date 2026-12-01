@@ -42,7 +42,7 @@ The [mod author guide](MOD-AUTHORING.md) lists the required files, exact vehicle
 
   <img src="docs/mod-screenshots/volvo-l120h.jpg" alt="Volvo L120H with its bucket raised beside the haul road in Groundwork Simulator" width="680">
 
-- [UK Aggregate Tipper v2](downloads/uk-aggregate-tipper.gwsmod?raw=1) and its required [Groundwork PTO](downloads/groundwork-pto.gwsmod?raw=1). Import both with the current launcher for Steam 0.1.4.8. The [standalone ZIP](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/UK-Aggregate-Tipper-v2.zip) remains available for legacy standalone saves.
+- [UK Aggregate Tipper v2](downloads/uk-aggregate-tipper.gwsmod?raw=1) and its required [Groundwork PTO](downloads/groundwork-pto.gwsmod?raw=1). The Steam 0.1.4.8 cargo preview adds a rising soil layer, excavator fill readout and staged tipping. Import both after rebuilding the launcher helper. See the [controls and preview limits](docs/INSTALLING-MODS.md#use-the-tipper-and-its-pto-together). The [standalone ZIP](https://github.com/AshleyJ1994/groundwork-mod-launcher/releases/download/mods-preview-1/UK-Aggregate-Tipper-v2.zip) remains available for legacy standalone saves.
 
   <img src="docs/mod-screenshots/uk-aggregate-tipper.jpg" alt="UK Aggregate Tipper hitched to a truck with its tipper bed raised in Groundwork Simulator" width="680">
 
@@ -52,9 +52,9 @@ For installation notes and compatibility, see [Groundwork Mods Preview 1](https:
 
 ### Groundwork PTO
 
-The power take-off (PTO) uses the tractor's engine to drive the tipper's hydraulic pump. Hitch the tipper and park. **Numpad 0** toggles the PTO. **Numpad 8** raises the bed, **Numpad 5** holds it at the current angle, **Numpad 2** lowers it, and **Numpad 9** shows or hides the panel. The staged ram and tailgate follow the bed. Engine revs adjust while the PTO is engaged.
+The power take-off (PTO) uses the tractor's engine to drive the tipper's hydraulic pump. Hitch the tipper and park. **P** or **Numpad 0** toggles the PTO. **Numpad 8** raises the bed, **Numpad 5** holds it at the current angle, **Numpad 2** lowers it, and **Ctrl+P** or **Numpad 9** shows or hides the panel. The staged ram and tailgate follow the bed. Engine revs adjust while the PTO is engaged.
 
-The [configurable PTO package](downloads/groundwork-pto-configurable.gwsmod?raw=1) works with a launcher built from the current source. Choose the Full or Compact layout, scale the panel from 65% to 160%, and position it from any corner with adjustable X and Y offsets. Key bindings and engine RPM targets are editable too. [Configuration guide](docs/INSTALLING-MODS.md#configure-the-pto-panel)
+The required Groundwork PTO package includes panel configuration. Choose the Full or Compact layout, scale the panel from 65% to 160%, and position it from any corner with adjustable X and Y offsets. Key bindings and engine RPM targets are editable too. [Configuration guide](docs/INSTALLING-MODS.md#configure-the-pto-panel)
 
 **Full layout**
 

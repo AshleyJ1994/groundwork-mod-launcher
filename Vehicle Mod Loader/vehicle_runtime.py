@@ -32,7 +32,7 @@ LAUNCH_EXE = "Groundwork Vehicle Mod.exe"
 sys.path.insert(0, str(PROJECT))
 import build_volvo_override as backend
 from vehicle_package import pack_vehicle, read_package
-from vehicle_tipper import PTO, TIPPER, TIPPER_EXE_SHA, build_seed, read_addon
+from vehicle_tipper import PTO, TIPPER, build_seed, read_addon, seed_fingerprint, validate_cargo_pair
 
 SOURCE_TO_DISK = {source: filename for filename, source in backend.LOADER_AUDIO.values()}
 REQUIRED_FILES = (
@@ -358,6 +358,7 @@ def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *,
         raise ValueError("Select only one package for each distinct mod ID.")
     addon_files = {}
     if tipper:
+        validate_cargo_pair(tipper, pto)
         addon_files = {"assets/tipper-preview.pak": tipper.payloads["tipper-preview.pak"], **pto.payloads}
         addon_files["steam_appid.txt"] = b"5306540\r\n"
 
@@ -377,7 +378,7 @@ def prepare_shared(packages, game=DEFAULT_GAME, library=SHARED_LIBRARY, *,
                              for mod in enabled if mod.thumbnail is not None},
         "stock_exe_sha256": backend.STEAM_0148,
         "stock_pack_stamp": list(pack_stamp(stock / "assets" / "assets.pak")),
-        "template_sha256": TIPPER_EXE_SHA if tipper else INPUT_SHA256,
+        "template_sha256": seed_fingerprint(tipper) if tipper else INPUT_SHA256,
         "addon_sha256": {mod_id: {name: sha256(data).hexdigest() for name, data in addon.payloads.items()}
                          for mod_id, addon in addons.items()},
         "builder_sha256": builder_fingerprint or digest(PROJECT / "build_shared_vehicle_dealer.py"),

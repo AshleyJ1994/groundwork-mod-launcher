@@ -27,7 +27,10 @@ class EnabledVehicle:
     thumbnail: bytes | None = None
 
 
-TIPPER_INPUT_SHA256 = "ea1458a1a26ba8dec6fe7e349ba8feb8e7b901c305b643d9467ada5ab1c86680"
+TIPPER_INPUT_SHA256 = {
+    "ea1458a1a26ba8dec6fe7e349ba8feb8e7b901c305b643d9467ada5ab1c86680",
+    "2b086fe5da426c56d588926fdcdcf91b17e2b38ac8b53d33286cfcd33306401d",
+}
 
 
 def map_profile(value):
@@ -48,7 +51,7 @@ def build(source, target, enabled, *, tipper=False, profile_name=None):
     if len(PROFILE) != len(b"groundwork-vlv-probe"):
         raise ValueError("The isolated profile must have the native profile length")
     with source.open("rb") as stream:
-        if file_digest(stream, "sha256").hexdigest() != (TIPPER_INPUT_SHA256 if tipper else INPUT_SHA256):
+        if file_digest(stream, "sha256").hexdigest() not in (TIPPER_INPUT_SHA256 if tipper else {INPUT_SHA256}):
             raise ValueError("This probe requires the verified 0.1.4.8 live-display build")
     image = bytearray(source.read_bytes())
     pe = pefile.PE(data=image, fast_load=True)
@@ -59,10 +62,12 @@ def build(source, target, enabled, *, tipper=False, profile_name=None):
     if tail.Name.rstrip(b"\0") != (b".tipshop" if tipper else b".lcdrpm") or tail.PointerToRawData + tail.SizeOfRawData != len(image):
         raise ValueError("Unexpected private PE layout")
     flag_offset = 0x40 if tipper else 0x18
-    if flags.Misc_VirtualSize != flag_offset or flags.SizeOfRawData <= flag_offset:
+    allowed_sizes = (flag_offset, 0x180) if tipper else (flag_offset,)
+    if (flags.Misc_VirtualSize not in allowed_sizes or flags.SizeOfRawData <= flag_offset
+            or pe.get_data(flags.VirtualAddress + flag_offset, 1) != b"\0"):
         raise ValueError("No reserved writable byte for the delivery tag")
     flag = base + flags.VirtualAddress + flag_offset
-    pack_into("<I", image, flags.get_field_absolute_offset("Misc_VirtualSize"), flag_offset + 1)
+    pack_into("<I", image, flags.get_field_absolute_offset("Misc_VirtualSize"), max(flags.Misc_VirtualSize, flag_offset + 1))
 
     origin = base + tail.VirtualAddress + tail.SizeOfRawData
     body = bytearray()

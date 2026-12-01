@@ -28,6 +28,41 @@ CONFIGURABLE_PTO = {
     "Tipper PTO.ini": (621, "0a8e9f214bbe917b4d50c82001390e2cabd8f1c01e5abdaa60181bca52de0554"),
 }
 
+PTO_PANEL_RELEASE = {
+    **RELEASE[PTO],
+    "GroundworkTipperPTO.dll": (185344, "29a28dd838ff19069566b2a7007ff9f4dcff86e90f4900d5e2b36a9082a92901"),
+}
+CARGO_EXE_SHA = "2b086fe5da426c56d588926fdcdcf91b17e2b38ac8b53d33286cfcd33306401d"
+CARGO_TIPPER = {
+    "patch.json": (4609, "a1de03a89c453f00f3661c050f42217f892cdb1821693cf346223c87e9489a48"),
+    "patch-data.bin": (5152299, "1d5111fc72d2b09e7d23d568c8abac146000e05c89c79f918aa5f609cc6d3bfc"),
+    "tipper-preview.pak": (1618400, "25c7d5f2b9e7fe8da918955e6959d6917ae0ed3632e8a6090ee71499ef1c16dd"),
+}
+CARGO_PTO = {
+    "GroundworkTipperPTO.dll": CONFIGURABLE_PTO["GroundworkTipperPTO.dll"],
+    "Tipper PTO.ini": (620, "fa7078ad2f1f1de15b2bb3c574f96bf928f82f1fb2ffa372d751d94f13819a0f"),
+}
+APPROVED_RELEASES = {
+    TIPPER: (RELEASE[TIPPER], CARGO_TIPPER),
+    PTO: (RELEASE[PTO], PTO_PANEL_RELEASE, CONFIGURABLE_PTO, CARGO_PTO),
+}
+
+
+def fingerprint(data):
+    return len(data), sha256(data).hexdigest()
+
+
+def seed_fingerprint(trailer):
+    if fingerprint(trailer.payloads["patch.json"]) == CARGO_TIPPER["patch.json"]:
+        return CARGO_EXE_SHA
+    return TIPPER_EXE_SHA
+
+
+def validate_cargo_pair(trailer, pto):
+    if seed_fingerprint(trailer) == CARGO_EXE_SHA:
+        if fingerprint(pto.payloads["GroundworkTipperPTO.dll"]) != CARGO_PTO["GroundworkTipperPTO.dll"]:
+            raise ValueError("The cargo trailer requires the updated Groundwork PTO package")
+
 
 def manifest(mod_id):
     trailer = mod_id == TIPPER
@@ -70,9 +105,11 @@ def read_addon(path):
             expected = RELEASE[mod_id]
             if sorted(archive.namelist()) != sorted(["manifest.json", *expected]):
                 raise ValueError("The add-on files do not match its manifest")
-            if mod_id == PTO and archive.getinfo("GroundworkTipperPTO.dll").file_size == CONFIGURABLE_PTO["GroundworkTipperPTO.dll"][0]:
-                expected = CONFIGURABLE_PTO
-            payloads = {name: read_member(archive, name, details[0], details) for name, details in expected.items()}
+            approved = APPROVED_RELEASES[mod_id]
+            payloads = {name: read_member(archive, name, max(version[name][0] for version in approved))
+                        for name in expected}
+            if {name: fingerprint(data) for name, data in payloads.items()} not in approved:
+                raise ValueError("The add-on files do not match an approved release")
             return Addon(metadata, payloads)
     except (BadZipFile, KeyError, NotImplementedError, RuntimeError) as error:
         raise ValueError("Invalid tipper add-on archive") from error
@@ -84,12 +121,12 @@ def build_seed(stock, trailer, output, *, profile=None):
     patch = json.loads(trailer.payloads["patch.json"])
     stock_bytes = stock.read_bytes()
     image = bytearray(stock_bytes)
-    for offset, start, size in patch["replace"]:
-        image[offset:offset + size] = data[start:start + size]
     for kind, start, size in patch["append"]:
         block = stock_bytes if kind == "game" else data
         image.extend(block[start:start + size])
-    if sha256(image).hexdigest() != TIPPER_EXE_SHA:
+    for offset, start, size in patch["replace"]:
+        image[offset:offset + size] = data[start:start + size]
+    if sha256(image).hexdigest() != seed_fingerprint(trailer):
         raise ValueError("The tipper seed does not match the known 0.1.4.8 build")
     if profile is not None:
         original = b"groundwork-tipper-v1"

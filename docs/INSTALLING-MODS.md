@@ -49,21 +49,28 @@ Leave the legacy folder blank if you only use Steam 0.1.4.8. The launcher does n
 
 For stock WL-19 plus Volvo, enable the Volvo package alone in **Vehicles** and open the shared vehicle session. The stock WL-19 remains in the game and in the dealer. The Volvo L120H has its own offer. The Starter Loader package is optional for vehicle authors.
 
-Map sessions and shared vehicle sessions use distinct save profiles. Choose **Open legacy 0.1.4.7 map menu** to use the existing legacy map slots. Changing the contents of a map or its enabled placement set creates a separate 0.1.4.8 world. To resume a shared vehicle save, keep the same enabled packages. Test a change to the vehicle selection in another slot before using it in an established world.
+**Session mods** lists the packages selected for the next vehicle launch, including required PTO. The map picker updates its package list when you switch maps or toggle vehicle mods. Disabling a mod leaves its package installed.
+
+Current map sessions use a separate save profile for each map, placement and vehicle combination. Re-enable the original selection to reopen its save. Use **Open legacy 0.1.4.7 map menu** to access legacy map slots.
+
+Shared vehicle slots remember their package IDs after launch. The launcher blocks loading a tracked slot with packages missing or added. Re-enable the original packages, or use a free slot for a different selection. Older slots prompt you to confirm their package list once. With all vehicle mods disabled the launcher opens the stock game using its own saves. The checks do not verify compatibility between different versions of a package with the same ID.
 
 ## Use the tipper and its PTO together
 
 Install the two packages from the [downloads](../README.md#download-mods). The **UK Aggregate Tipper** appears under **Vehicles**. **Groundwork PTO** appears under **Scripts / Tools** as a runtime dependency. Enable the trailer. The launcher enables its installed PTO and prevents disabling it while the trailer is enabled.
 
-You can enable the Volvo and the tipper together. The stock WL-19 and Platform Trailer remain available. The tipper uses stock platform towing physics and animates the body and tailgate. Its dealer payload rating is catalogue information. This build has no loose-material fill, live payload weight or physics-based discharge. The shared tipper runtime uses the stock WL-19 instrumentation for loader mods. Use the regular Volvo-only runtime for the Volvo's separate live-display integration.
+The cargo preview is for the checked Windows Steam 0.1.4.8 build. Update both packages and rebuild the launcher’s bundled runtime helper using `build.ps1`. Use **Import mods** to update the existing entries in the game’s **Mods** folder. The shared runtime can stage the tipper alongside the Volvo and keeps the stock WL-19 and Platform Trailer available. Loader mods in this shared runtime use the stock WL-19 instrumentation. Use a Volvo-only session for its separate live-display integration.
 
-For the tipper, hitch a compatible tractor and park. **Numpad 0** engages PTO, **8** raises, **5** holds, **2** lowers and **9** toggles the PTO panel. In a custom map, tick **Include enabled vehicle mods** when launching. The map, placement packages and vehicle selection form its own local save profile.
+- **Loading** — Park the trailer with the bed down. Pour loose material inside the sides with a nearby excavator. The load display appears automatically while operating the excavator within 24 m of the supported trailer. Successive bucketfuls build a visible soil layer. The rendered depth is increased for readability. The measured capacity is 15.5 m³, about 29 t at the reference bulk density.
+- **Tipping** — Hitch a compatible tractor and park. **Ctrl+P** opens or closes the panel. **P** or **Numpad 0** toggles PTO. **I** or **Numpad 8** raises, **F8** or **Numpad 5** holds and **K** or **Numpad 2** lowers. The keys are configurable in the staged `Tipper PTO.ini` while the game is closed. Your edits persist for that prepared session.
+- **Custom maps** — Tick **Include enabled vehicle mods** when launching. The map, placements and vehicle selection form their own local save profile.
+- **Preview limits** — Cargo tracking covers one supported trailer. Soil height growth was confirmed in Blackridge. Tailgate discharge passed the simulation checks. A complete in-game dump remains unverified, a reloaded test save opened with an empty bed, and multiplayer remains untested.
 
 The legacy standalone tipper ZIP remains available for old standalone saves. For a new installation, use the two packages and the current launcher.
 
 ### Configure the PTO panel
 
-Build the launcher from the current source and import [Groundwork PTO with panel configuration](../downloads/groundwork-pto-configurable.gwsmod?raw=1) in place of the original PTO package. The launcher uses the newly imported package for the same mod ID.
+The current Groundwork PTO package includes the Full and Compact layouts. You can also import the [alternate PTO defaults](../downloads/groundwork-pto-configurable.gwsmod?raw=1) if you prefer the panel visible on launch and Numpad-only toggles.
 
 Launch your tipper session once. Close the game and edit `Tipper PTO.ini` beside `Groundwork Shared Vehicle Mods.exe` in that session's folder under `Shared Runtimes`, beside the launcher. Each prepared session stores its own settings.
 
@@ -79,7 +86,7 @@ OffsetY=36
 
 `Layout` accepts `Full` or `Compact`. Full adds the air, hydraulic pressure and oil temperature gauges. `Corner` accepts `TopLeft`, `TopRight`, `BottomLeft` or `BottomRight`. `ScalePercent` accepts 65–160. Offsets measure the gap inwards from the selected edges at 100% Windows scaling. The panel fits within the game window. Set `Visible=0` to start with the panel hidden.
 
-Edit `[Keys]` to change the bindings. PTO defaults to `NUMPAD0`. Use `NONE` to disable a binding. Edit `[Engine]` to adjust the raise, hold and lower RPM targets from 600 to 1,800. Relaunch the game to apply changes.
+Edit `[Keys]` to change the bindings. PTO defaults to `P` or `NUMPAD0`. The panel defaults to `Ctrl+P` or `NUMPAD9`. Use `NONE` to disable a binding. Edit `[Engine]` to adjust the raise, hold and lower RPM targets from 600 to 1,800. Relaunch the game to apply changes.
 
 ## Troubleshooting
 
